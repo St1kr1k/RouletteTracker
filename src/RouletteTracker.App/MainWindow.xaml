@@ -188,6 +188,8 @@
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right" Content="Встал из-за стола" Click="NewSession_Click" Margin="0"
                                             ToolTip="Следующий прокрут начнёт новую сессию и не будет связан с предыдущим" />
+                                    <Button DockPanel.Dock="Right" Content="Это та же сессия" Click="MergeSession_Click" Margin="0,0,8,0"
+                                            ToolTip="Склеить текущую сессию с предыдущей — если перезапускал программу, не вставая из-за стола" />
                                     <TextBlock x:Name="SessionHeader" Style="{StaticResource H}" VerticalAlignment="Center" Margin="0" />
                                 </DockPanel>
                                 <WrapPanel x:Name="SessionPanel" Margin="0,12,0,0" />

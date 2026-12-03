@@ -30,6 +30,7 @@ public sealed class Tracker
         Backup();
         Spins = _store.Load();
         _sessions = NewSessionTracker();
+        ResumeIfRecent();
         _timer.Tick += async (_, _) => await TickAsync();
     }
 
@@ -46,6 +47,43 @@ public sealed class Tracker
                 old.Delete();
         }
         catch (IOException) { /* копия не критична — основной файл на месте */ }
+    }
+
+    /// <summary>Перезапуск программы за тем же столом: если прошлое число было недавно — сессия продолжается.</summary>
+    private void ResumeIfRecent()
+    {
+        if (Spins.Count == 0) return;
+        var last = Spins[^1];
+        if (DateTimeOffset.Now - last.Time > TimeSpan.FromMinutes(_settings.MaxGapMinutes)) return;
+        _sessions.Continue(last.Session, last.Time, SessionIntervals(last.Session));
+    }
+
+    private IEnumerable<double> SessionIntervals(long session)
+    {
+        var list = Spins.Where(s => s.Session == session).ToList();
+        for (int i = 1; i < list.Count; i++)
+            if (list[i].Linked && list[i].Source == SpinSource.Auto)
+                yield return (list[i].Time - list[i - 1].Time).TotalSeconds;
+    }
+
+    /// <summary>
+    /// «Это та же сессия»: склеить последнюю сессию с предыдущей
+    /// (например, после перезапуска программы, когда вы не вставали из-за стола).
+    /// </summary>
+    public bool MergeWithPrevious()
+    {
+        if (Spins.Count == 0) return false;
+        long cur = Spins[^1].Session;
+        int first = Spins.FindIndex(s => s.Session == cur);
+        if (first <= 0) return false;
+        long prev = Spins[first - 1].Session;
+        for (int i = first; i < Spins.Count; i++) Spins[i] = Spins[i] with { Session = prev };
+        Spins[first] = Spins[first] with { Linked = true };
+        _store.Rewrite(Spins);
+        _sessions.Continue(prev, Spins[^1].Time, SessionIntervals(prev));
+        Status?.Invoke($"Сессии склеены: теперь это одна сессия №{prev}.");
+        SpinsChanged?.Invoke();
+        return true;
     }
 
     public long CurrentSession => _sessions.CurrentSession;
@@ -69,14 +107,17 @@ public sealed class Tracker
     public void Stop()
     {
         _timer.Stop();
-        _sessions.BreakSession(); // пока не смотрели — могли пропустить прокруты
-        Status?.Invoke("Остановлено. Следующий прокрут начнёт новую сессию.");
+        // Пока не смотрели, могли пропустить прокруты: следующий не свяжем с предыдущим
+        // (если только список истории на экране не покажет, что пропусков не было).
+        _sessions.MarkUncertain();
+        Status?.Invoke("Остановлено. Сессия продолжится; новую начинает «Встал из-за стола» или пауза.");
     }
 
-    /// <summary>Настройки поменялись — начинаем чтение заново (и новую сессию, чтобы не склеить чужое).</summary>
+    /// <summary>Настройки поменялись — начинаем чтение заново.</summary>
     public void ApplySettings()
     {
         _sessions = NewSessionTracker();
+        ResumeIfRecent(); // смена настроек за столом не рвёт сессию
         ResetDetectors();
         if (Running) _timer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(_settings.IntervalMs, 150, 3000));
     }
@@ -201,6 +242,7 @@ public sealed class Tracker
         var recorded = Spins.TakeLast(60).Select(s => s.Number).ToList();
         int? start = HistoryAligner.NewStart(recorded, visible);
         if (start is null) _sessions.BreakSession();
+        else _sessions.ClearUncertain(); // список продолжает записанное — пропусков не было
         int from = start ?? 0;
         for (int i = from; i < visible.Count; i++) Add(visible[i], SpinSource.History, knownConsecutive: true);
         int added = visible.Count - from;

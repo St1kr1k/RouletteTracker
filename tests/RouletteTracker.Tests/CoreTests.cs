@@ -56,6 +56,19 @@ public class SessionTrackerTests
     }
 
     [Fact]
+    public void ContinueAfterRestartKeepsSession()
+    {
+        var t = new SessionTracker(new SessionOptions(), 4);
+        t.Continue(4, T0, [40, 40, 40]);
+        var x = t.Place(T0.AddSeconds(40));
+        Assert.Equal(4, x.Session);
+        Assert.True(x.Linked);
+        var y = t.Place(T0.AddSeconds(200)); // пропущены прокруты — та же сессия, но без пары
+        Assert.Equal(4, y.Session);
+        Assert.False(y.Linked);
+    }
+
+    [Fact]
     public void MissedSpinIsNotLinked()
     {
         var t = new SessionTracker(new SessionOptions(), 0);

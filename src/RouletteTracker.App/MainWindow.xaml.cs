@@ -163,6 +163,14 @@ public partial class MainWindow : Window
 
     private void RemoveLast_Click(object sender, RoutedEventArgs e) => _tracker.RemoveLast();
 
+    private void MergeSession_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show(this, "Склеить текущую сессию с предыдущей?\n\nПоследнее число прошлой сессии и первое число этой станут парой. " +
+                "Делайте так, только если вы не вставали из-за стола и между ними не было пропущенных прокрутов.",
+                "Это та же сессия", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (!_tracker.MergeWithPrevious()) StatusText.Text = "Склеивать не с чем: это первая сессия.";
+    }
+
     private void NewSession_Click(object sender, RoutedEventArgs e)
     {
         _tracker.NewSession();

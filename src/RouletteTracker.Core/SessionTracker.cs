@@ -32,6 +32,23 @@ public sealed class SessionTracker(SessionOptions options, long lastSessionId)
     public DateTimeOffset? LastSpinTime => _last;
     public bool IsSessionOpen => !_forceBreak && _last is not null;
 
+    /// <summary>
+    /// Продолжить уже записанную сессию (перезапуск программы, не вставая из-за стола).
+    /// <paramref name="intervals"/> — интервалы между прокрутами этой сессии, чтобы знать темп стола.
+    /// </summary>
+    public void Continue(long session, DateTimeOffset last, IEnumerable<double> intervals)
+    {
+        _session = session;
+        _last = last;
+        _intervals.Clear();
+        _intervals.AddRange(intervals);
+        _forceBreak = false;
+        _uncertain = false;
+    }
+
+    /// <summary>Снять пометку «могли пропустить» (список на экране подтвердил, что пропусков нет).</summary>
+    public void ClearUncertain() => _uncertain = false;
+
     /// <summary>Встал из-за стола / остановил отслеживание.</summary>
     public void BreakSession() => _forceBreak = true;
 
