@@ -141,6 +141,22 @@ public class DetectorTests
     }
 }
 
+public class StorageTests
+{
+    public sealed class WithNaN { public double Left { get; set; } = double.NaN; public int X { get; set; } = 5; }
+
+    [Fact]
+    public void SettingsWithNaNSaveAndLoad()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"rt-{Guid.NewGuid():N}.json");
+        JsonFile.Save(path, new WithNaN());
+        var back = JsonFile.LoadOrDefault<WithNaN>(path);
+        Assert.True(double.IsNaN(back.Left));
+        Assert.Equal(5, back.X);
+        File.Delete(path);
+    }
+}
+
 public class GtaRpHistoryTests
 {
     private static HistoryUpdate? Twice(HistoryDetector d, params int[] list)

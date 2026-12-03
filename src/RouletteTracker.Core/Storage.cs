@@ -60,6 +60,8 @@ public static class JsonFile
     private static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
+        // «Не задано» хранится как NaN (например, позиция окошка до первого перетаскивания).
+        NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
         Converters = { new JsonStringEnumConverter() },
     };
 
