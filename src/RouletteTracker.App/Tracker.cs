@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows.Threading;
 using RouletteTracker.Core;
 
@@ -26,9 +27,25 @@ public sealed class Tracker
     {
         _settings = settings;
         _store = new SpinStore(AppSettings.SpinsPath);
+        Backup();
         Spins = _store.Load();
         _sessions = NewSessionTracker();
         _timer.Tick += async (_, _) => await TickAsync();
+    }
+
+    /// <summary>При каждом запуске — копия всех прокрутов в папку backups (хранятся 15 последних).</summary>
+    private static void Backup()
+    {
+        try
+        {
+            if (!File.Exists(AppSettings.SpinsPath) || new FileInfo(AppSettings.SpinsPath).Length == 0) return;
+            var dir = Path.Combine(AppSettings.DataDir, "backups");
+            Directory.CreateDirectory(dir);
+            File.Copy(AppSettings.SpinsPath, Path.Combine(dir, $"spins-{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.jsonl"), overwrite: true);
+            foreach (var old in new DirectoryInfo(dir).GetFiles("spins-*.jsonl").OrderByDescending(f => f.Name).Skip(15))
+                old.Delete();
+        }
+        catch (IOException) { /* копия не критична — основной файл на месте */ }
     }
 
     public long CurrentSession => _sessions.CurrentSession;
