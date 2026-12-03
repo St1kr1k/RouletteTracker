@@ -141,6 +141,36 @@ public class DetectorTests
     }
 }
 
+public class GtaRpHistoryTests
+{
+    private static HistoryUpdate? Twice(HistoryDetector d, params int[] list)
+    {
+        d.Feed(list);
+        return d.Feed(list);
+    }
+
+    [Fact]
+    public void ListGrowingFromOneItem()
+    {
+        var d = new HistoryDetector();
+        Assert.Null(Twice(d, 18));
+        Assert.Equal([36], Twice(d, 36, 18)!.NewSpins);
+        Assert.Equal([14], Twice(d, 14, 36, 18)!.NewSpins);
+        Assert.Equal([35, 19], Twice(d, 19, 35, 14, 36, 18)!.NewSpins);
+        Assert.Equal([18], Twice(d, 18, 19, 35, 14, 36, 18)!.NewSpins);
+    }
+
+    [Fact]
+    public void MisreadOldestNumberIsTolerated()
+    {
+        var d = new HistoryDetector();
+        Twice(d, 19, 35, 14, 36, 18);
+        Assert.Null(Twice(d, 19, 35, 14, 36, 16));            // низ перекрыт иконкой — не новый прокрут
+        Assert.Equal([5], Twice(d, 5, 19, 35, 14, 36, 13)!.NewSpins);
+        Assert.Equal([7], Twice(d, 7, 5, 19, 35, 14)!.NewSpins); // список упёрся в максимум, старое ушло
+    }
+}
+
 public class StatsTests
 {
     [Fact]

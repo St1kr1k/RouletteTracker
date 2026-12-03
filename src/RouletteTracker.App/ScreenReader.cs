@@ -54,8 +54,8 @@ public sealed class ScreenReader
         using (var g = DGraphics.FromImage(shot))
             g.CopyFromScreen(r.X, r.Y, 0, 0, new System.Drawing.Size(r.Width, r.Height));
 
-        // Мелкие цифры OCR читает плохо: увеличиваем так, чтобы высота была ~80–120 px.
-        double scale = Math.Clamp(100.0 / r.Height, 1, 4);
+        // Мелкие цифры (в списке истории ~14 px) OCR читает плохо: увеличиваем в 3 раза.
+        double scale = 3;
         int max = (int)OcrEngine.MaxImageDimension;
         scale = Math.Min(scale, Math.Min((double)max / r.Width, (double)max / r.Height));
         int w = Math.Max(1, (int)(r.Width * scale)), h = Math.Max(1, (int)(r.Height * scale));

@@ -19,15 +19,19 @@ public sealed class ScreenRegion
 
 public sealed class AppSettings
 {
+    /// <summary>Версия умолчаний. Увеличивать при смене дефолтов, иначе у пользователя останутся старые.</summary>
+    public const int CurrentVersion = 2;
+    public int Version { get; set; }
+
     public ScreenRegion? Region { get; set; }
-    public DetectMode Mode { get; set; } = DetectMode.Result;
+    public DetectMode Mode { get; set; } = DetectMode.History; // на GTA 5 RP справа внизу список последних чисел
     public WheelType Wheel { get; set; } = WheelType.American; // на GTA 5 RP стол с 0 и 00
-    public Preprocess Preprocess { get; set; } = Preprocess.Gray;
+    public Preprocess Preprocess { get; set; } = Preprocess.BrightText;
     public int IntervalMs { get; set; } = 400;
     public double MaxGapMinutes { get; set; } = 3;
 
     /// <summary>Полоска истории: true — числа идут сверху вниз, false — слева направо.</summary>
-    public bool HistoryVertical { get; set; }
+    public bool HistoryVertical { get; set; } = true;
 
     /// <summary>Полоска истории: самое новое число слева (или сверху).</summary>
     public bool HistoryNewestFirst { get; set; } = true;
@@ -43,6 +47,20 @@ public sealed class AppSettings
     public static string SpinsPath => Path.Combine(DataDir, "spins.jsonl");
     public static string HypothesesPath => Path.Combine(DataDir, "hypotheses.json");
 
-    public static AppSettings Load() => JsonFile.LoadOrDefault<AppSettings>(SettingsPath);
+    public static AppSettings Load()
+    {
+        var s = JsonFile.LoadOrDefault<AppSettings>(SettingsPath);
+        if (s.Version < 2)
+        {
+            // Умолчания под стол GTA 5 RP: колесо 0/00, вертикальный список истории (новое сверху).
+            s.Wheel = WheelType.American;
+            s.Mode = DetectMode.History;
+            s.Preprocess = Preprocess.BrightText;
+            s.HistoryVertical = true;
+            s.HistoryNewestFirst = true;
+        }
+        s.Version = CurrentVersion;
+        return s;
+    }
     public void Save() => JsonFile.Save(SettingsPath, this);
 }

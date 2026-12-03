@@ -124,7 +124,8 @@ public sealed record HistoryUpdate(IReadOnlyList<int> NewSpins, bool Discontinui
 /// </summary>
 public sealed class HistoryDetector
 {
-    public int MinLength { get; init; } = 4;
+    /// <summary>1 — ловим историю с самого первого числа (на GTA 5 RP список растёт с нуля).</summary>
+    public int MinLength { get; init; } = 1;
     public int MinOverlap { get; init; } = 3;
     public int ConfirmFrames { get; init; } = 2;
 
@@ -150,22 +151,35 @@ public sealed class HistoryDetector
 
         int? shift = FindShift(_baseline, cur, MinOverlap);
         _baseline = cur;
-        if (shift is null or 0) return new HistoryUpdate([], Discontinuity: true);
+        if (shift is null) return new HistoryUpdate([], Discontinuity: true);
+        if (shift == 0) return null; // тот же список, просто нижнее (старое) число прочиталось иначе
 
         var fresh = new List<int>(shift.Value);
         for (int i = shift.Value - 1; i >= 0; i--) fresh.Add(cur[i]); // старые → новые
         return new HistoryUpdate(fresh, Discontinuity: false);
     }
 
-    /// <summary>Наименьший сдвиг s, при котором cur[s..] совпадает с началом prev.</summary>
+    /// <summary>
+    /// Наименьший сдвиг s, при котором cur[s..] совпадает с началом prev.
+    /// Сначала ищется точное совпадение; если его нет — допускается ошибка в самом старом
+    /// (нижнем) сравниваемом числе: его часто перекрывают иконки или обрезает край списка.
+    /// </summary>
     public static int? FindShift(IReadOnlyList<int> prev, IReadOnlyList<int> cur, int minOverlap)
     {
+        return Search(prev, cur, minOverlap, tolerant: false) ?? Search(prev, cur, minOverlap, tolerant: true);
+    }
+
+    private static int? Search(IReadOnlyList<int> prev, IReadOnlyList<int> cur, int minOverlap, bool tolerant)
+    {
+        int required = Math.Min(minOverlap, prev.Count);
         for (int s = 0; s < cur.Count; s++)
         {
             int overlap = Math.Min(prev.Count, cur.Count - s);
-            if (overlap < minOverlap) break;
+            if (overlap < required || overlap < 1) break;
+            if (tolerant && overlap < 4) break; // на коротком списке ошибки не прощаем
+            int checkedCount = tolerant ? overlap - 1 : overlap;
             bool ok = true;
-            for (int i = 0; i < overlap && ok; i++)
+            for (int i = 0; i < checkedCount && ok; i++)
                 ok = cur[s + i] == prev[i];
             if (ok) return s;
         }
