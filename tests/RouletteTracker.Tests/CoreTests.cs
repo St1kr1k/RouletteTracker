@@ -1,0 +1,225 @@
+using RouletteTracker.Core;
+using Xunit;
+
+namespace RouletteTracker.Tests;
+
+public class WheelTests
+{
+    [Theory]
+    [InlineData(0, PocketColor.Green)]
+    [InlineData(19, PocketColor.Red)]
+    [InlineData(28, PocketColor.Black)]
+    [InlineData(36, PocketColor.Red)]
+    [InlineData(Wheel.DoubleZero, PocketColor.Green)]
+    public void Colors(int n, PocketColor c) => Assert.Equal(c, Wheel.ColorOf(n));
+
+    [Fact]
+    public void ParsesOcrNoise()
+    {
+        Assert.Equal(19, NumberParser.ParseSingle(["l9"], WheelType.European));
+        Assert.Equal(0, NumberParser.ParseSingle(["O"], WheelType.European));
+        Assert.Null(NumberParser.ParseSingle(["37"], WheelType.European));
+        Assert.Null(NumberParser.ParseSingle(["00"], WheelType.European));
+        Assert.Equal(Wheel.DoubleZero, NumberParser.ParseSingle(["00"], WheelType.American));
+        Assert.Null(NumberParser.ParseSingle(["19", "23"], WheelType.European));
+    }
+}
+
+public class SessionTrackerTests
+{
+    private static readonly DateTimeOffset T0 = new(2026, 12, 1, 20, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void LongPauseStartsNewSession_SoNoFalsePair()
+    {
+        var t = new SessionTracker(new SessionOptions(), 0);
+        var a = t.Place(T0);
+        var b = t.Place(T0.AddSeconds(40));
+        var c = t.Place(T0.AddHours(2)); // ушёл и вернулся
+        Assert.False(a.Linked);
+        Assert.True(b.Linked);
+        Assert.False(c.Linked);
+        Assert.NotEqual(b.Session, c.Session);
+    }
+
+    [Fact]
+    public void RestartOrLeaveButtonBreaksSession()
+    {
+        var t = new SessionTracker(new SessionOptions(), 5);
+        t.Place(T0);
+        t.BreakSession();
+        var x = t.Place(T0.AddSeconds(40));
+        Assert.False(x.Linked);
+        Assert.Equal(7, x.Session);
+    }
+
+    [Fact]
+    public void MissedSpinIsNotLinked()
+    {
+        var t = new SessionTracker(new SessionOptions(), 0);
+        var time = T0;
+        t.Place(time);
+        for (int i = 0; i < 4; i++) { time = time.AddSeconds(40); Assert.True(t.Place(time).Linked); }
+        time = time.AddSeconds(80); // один прокрут не распознался
+        var gap = t.Place(time);
+        Assert.False(gap.Linked);
+        Assert.Equal(1, gap.Session); // та же сессия
+        Assert.True(t.Place(time.AddSeconds(40)).Linked);
+    }
+
+    [Fact]
+    public void TransitionsSkipUnlinked()
+    {
+        var spins = new List<Spin>
+        {
+            new(T0, 19, 1, false, SpinSource.Auto),
+            new(T0.AddSeconds(40), 19, 1, true, SpinSource.Auto),
+            new(T0.AddHours(1), 23, 2, false, SpinSource.Auto),
+            new(T0.AddHours(1).AddSeconds(40), 5, 2, true, SpinSource.Auto),
+        };
+        var tr = Transitions.From(spins);
+        Assert.Equal([(19, 19), (23, 5)], tr.Select(x => (x.From, x.To)));
+    }
+}
+
+public class DetectorTests
+{
+    private static readonly DateTimeOffset T0 = new(2026, 12, 1, 20, 0, 0, TimeSpan.Zero);
+
+    private static List<int> Run(ResultDetector d, params int?[] frames)
+    {
+        var res = new List<int>();
+        var t = T0;
+        foreach (var f in frames)
+        {
+            t = t.AddSeconds(5);
+            if (d.Feed(f, t) is int n) res.Add(n);
+        }
+        return res;
+    }
+
+    [Fact]
+    public void StaleNumberOnStartIsIgnored_DoubleAfterBlankIsCounted()
+    {
+        var d = new ResultDetector();
+        var got = Run(d, 7, 7, 7, null, null, null, null, 19, 19, 19, null, null, null, null, 19, 19);
+        Assert.Equal([19, 19], got);
+    }
+
+    [Fact]
+    public void FlickerDoesNotCreateFakeDouble()
+    {
+        var d = new ResultDetector { MinRepeatInterval = TimeSpan.FromSeconds(60) };
+        var got = Run(d, null, null, null, null, 19, 19, null, null, null, null, 19, 19);
+        Assert.Equal([19], got);
+    }
+
+    [Fact]
+    public void DirectChangeCountsAsNewSpin()
+    {
+        var d = new ResultDetector();
+        Assert.Equal([28, 36], Run(d, null, null, null, null, 28, 28, 36, 36));
+    }
+
+    [Fact]
+    public void HistoryShiftHandlesDoublesAndMissedFrames()
+    {
+        var d = new HistoryDetector();
+        int[] h1 = [5, 8, 1, 9, 30];
+        int[] h2 = [19, 19, 5, 8, 1];      // два новых: 19, 19
+        int[] h3 = [36, 28, 19, 19, 5];    // два новых: 28, 36
+        Assert.Null(d.Feed(h1)); Assert.Null(d.Feed(h1));
+        Assert.Null(d.Feed(h2));
+        Assert.Equal([19, 19], d.Feed(h2)!.NewSpins);
+        Assert.Null(d.Feed(h3));
+        Assert.Equal([28, 36], d.Feed(h3)!.NewSpins);
+        var junk = new[] { 1, 2, 3, 4, 6 };
+        d.Feed(junk);
+        Assert.True(d.Feed(junk)!.Discontinuity);
+    }
+}
+
+public class StatsTests
+{
+    [Fact]
+    public void MathSanity()
+    {
+        Assert.Equal(0.5, StatMath.BinomialUpperTail(1, 1, 0.5), 9);
+        Assert.Equal(0.05, StatMath.ChiSquareSurvival(3.841, 1), 3);
+        Assert.Equal(0.05, StatMath.ChiSquareSurvival(50.998, 36), 3);
+    }
+
+    private static List<Spin> Generate(int n, Func<int, Random, int> next, int seed)
+    {
+        var rnd = new Random(seed);
+        var t = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var list = new List<Spin>();
+        int prev = rnd.Next(37);
+        for (int i = 0; i < n; i++)
+        {
+            int x = i == 0 ? prev : next(prev, rnd);
+            list.Add(new Spin(t.AddSeconds(40 * i), x, 1 + i / 100, i % 100 != 0, SpinSource.Auto));
+            prev = x;
+        }
+        return list;
+    }
+
+    [Fact]
+    public void FairWheelShowsNoPatterns()
+    {
+        var spins = Generate(5000, (_, r) => r.Next(37), 42);
+        var rep = Analyzer.Analyze(spins, WheelType.European);
+        Assert.Empty(rep.SignificantPairs);
+        Assert.Contains("Сильных закономерностей пока нет", ReportText.Verdict(rep));
+    }
+
+    [Fact]
+    public void RealPatternIsFound()
+    {
+        // После 19 в 40% случаев снова 19, после 28 в 40% — 36.
+        var spins = Generate(8000, (p, r) =>
+            p == 19 && r.NextDouble() < 0.4 ? 19 :
+            p == 28 && r.NextDouble() < 0.4 ? 36 : r.Next(37), 7);
+        var rep = Analyzer.Analyze(spins, WheelType.European);
+        Assert.Contains(rep.SignificantPairs, x => x is { From: 19, To: 19 });
+        Assert.Contains(rep.SignificantPairs, x => x is { From: 28, To: 36 });
+        Assert.True(rep.Backtests[0].PValue < 0.01);
+        Assert.Contains("Есть сигнал", ReportText.Verdict(rep));
+        Assert.True(rep.PredictorCheck.HitRate > 0.09, $"{rep.PredictorCheck}");
+    }
+
+    [Fact]
+    public void HypothesisUsesOnlyNewData()
+    {
+        var spins = Generate(3000, (_, r) => r.Next(37), 1);
+        var created = spins[1500].Time;
+        var rep = Analyzer.Analyze(spins, WheelType.European, [new Hypothesis(19, 19, created)]);
+        var h = rep.Hypotheses[0];
+        int expected = Transitions.From(spins).Count(t => t.Time > created && t.From == 19);
+        Assert.Equal(expected, h.Trials);
+        Assert.NotEmpty(ReportText.Full(rep));
+    }
+
+    [Fact]
+    public void PredictorAlwaysGivesThreeAndFindsPattern()
+    {
+        var empty = Predictor.Build([], WheelType.European);
+        Assert.Equal(3, empty.Predict(null, null).Count);
+
+        var spins = Generate(3000, (p, r) => p == 19 && r.NextDouble() < 0.3 ? 19 : r.Next(37), 3);
+        var model = Predictor.Build(spins, WheelType.European);
+        var top = model.Predict(null, 19);
+        Assert.Equal(3, top.Count);
+        Assert.Equal(19, top[0].Number);
+        Assert.Contains("после 19", top[0].Reason);
+        Assert.NotEmpty(ReportText.Predictions(top, 37));
+    }
+
+    [Fact]
+    public void PredictorOnFairWheelIsNearChance()
+    {
+        var spins = Generate(5000, (_, r) => r.Next(37), 11);
+        var bt = Predictor.Backtest(spins, WheelType.European);
+        Assert.InRange(bt.HitRate, 0.05, 0.11);
+    }
+}

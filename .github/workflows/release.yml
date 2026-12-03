@@ -1,0 +1,33 @@
+name: release
+
+# Каждый push в main = тесты + готовый RouletteTracker.exe в разделе Releases.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Tests
+        run: dotnet test tests/RouletteTracker.Tests -c Release
+      - name: Publish
+        run: >
+          dotnet publish src/RouletteTracker.App -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:Version=0.1.${{ github.run_number }} -o publish
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="v0.1.${{ github.run_number }}"
+          gh release create "$tag" publish/RouletteTracker.exe --title "Roulette Tracker $tag" --notes "Сборка из ${GITHUB_SHA::7}." --latest
