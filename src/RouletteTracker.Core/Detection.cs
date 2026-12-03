@@ -27,6 +27,10 @@ public static class NumberParser
     /// <summary>Все числа из одного слова OCR (обычно одно).</summary>
     public static IEnumerable<int> ParseWord(string word, WheelType type)
     {
+        // Буквы превращаем в цифры только в коротких «цифровых» словах (l9 → 19, O → 0),
+        // иначе «Ожидание» превратилось бы в число 0.
+        bool numeric = word.Any(char.IsAsciiDigit) || word.Trim().Length <= 2;
+        if (!numeric) yield break;
         var norm = Normalize(word);
         foreach (var part in norm.Split(c => !char.IsAsciiDigit(c)))
             if (Wheel.TryParse(part, type, out var n))

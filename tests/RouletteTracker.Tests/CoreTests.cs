@@ -22,6 +22,8 @@ public class WheelTests
         Assert.Null(NumberParser.ParseSingle(["00"], WheelType.European));
         Assert.Equal(Wheel.DoubleZero, NumberParser.ParseSingle(["00"], WheelType.American));
         Assert.Null(NumberParser.ParseSingle(["19", "23"], WheelType.European));
+        Assert.Null(NumberParser.ParseSingle(["Ожидание", "ставок"], WheelType.American));
+        Assert.Null(NumberParser.ParseSingle(["Ozhidanie", "Stavok"], WheelType.American));
     }
 }
 

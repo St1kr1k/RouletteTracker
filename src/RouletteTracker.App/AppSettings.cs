@@ -21,7 +21,7 @@ public sealed class AppSettings
 {
     public ScreenRegion? Region { get; set; }
     public DetectMode Mode { get; set; } = DetectMode.Result;
-    public WheelType Wheel { get; set; } = WheelType.European;
+    public WheelType Wheel { get; set; } = WheelType.American; // на GTA 5 RP стол с 0 и 00
     public Preprocess Preprocess { get; set; } = Preprocess.Gray;
     public int IntervalMs { get; set; } = 400;
     public double MaxGapMinutes { get; set; } = 3;
