@@ -18,21 +18,31 @@ public partial class MainWindow : Window
     private readonly OverlayWindow _overlay = new();
     private List<Hypothesis> _hypotheses = JsonFile.LoadOrDefault<List<Hypothesis>>(AppSettings.HypothesesPath);
     private AnalysisReport? _report;
+    private ScreenReading? _lastReading;
     private bool _loading = true;
 
     public MainWindow()
     {
         InitializeComponent();
         _tracker = new Tracker(_settings);
-        _tracker.SpinsChanged += _ => Recompute();
+        _tracker.SpinsChanged += Recompute;
         _tracker.Status += s => StatusText.Text = s;
         _tracker.Read += r =>
         {
+            _lastReading = r;
             PreviewImage.Source = r.Preview;
-            OcrText.Text = "OCR: " + (string.IsNullOrWhiteSpace(r.RawText) ? "(пусто)" : r.RawText.Replace('\n', ' '));
+            OcrText.Text = string.IsNullOrWhiteSpace(r.RawText) ? "OCR: (пусто)" : r.RawText.Replace('\n', ' ');
         };
         SourceInitialized += (_, _) => Native.UseDarkTitleBar(this);
 
+        LoadControls();
+        _loading = false;
+        LoadedTail();
+    }
+
+    private void LoadControls()
+    {
+        _loading = true;
         ModeBox.SelectedIndex = (int)_settings.Mode;
         WheelBox.SelectedIndex = (int)_settings.Wheel;
         PreprocessBox.SelectedIndex = (int)_settings.Preprocess;
@@ -44,7 +54,10 @@ public partial class MainWindow : Window
         RegionText.Text = _settings.Region is null ? "Область не выбрана" : "Область: " + _settings.Region;
         HistoryPanel.Visibility = _settings.Mode == DetectMode.History ? Visibility.Visible : Visibility.Collapsed;
         _loading = false;
+    }
 
+    private void LoadedTail()
+    {
         Loaded += (_, _) =>
         {
             PlaceOverlay();
@@ -391,6 +404,49 @@ public partial class MainWindow : Window
     {
         _settings.OverlayLeft = _overlay.Left;
         _settings.OverlayTop = _overlay.Top;
+    }
+
+    private void ResetData_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show(this, "Стереть ВСЕ записанные прокруты и гипотезы и начать с нуля?\n\nКопия старых записей останется в папке backups.",
+                "Стереть записи", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        _hypotheses.Clear();
+        JsonFile.Save(AppSettings.HypothesesPath, _hypotheses);
+        _tracker.ResetAll();
+    }
+
+    private void ResetSettings_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show(this, "Сбросить настройки (область, режимы, окошко) к стандартным для GTA 5 RP?",
+                "Сбросить настройки", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (_tracker.Running) { _tracker.Stop(); UpdateButtons(); }
+        _settings.ResetToDefaults();
+        _settings.Save();
+        LoadControls();
+        RegionText.Text = "Область не выбрана";
+        PlaceOverlay();
+        _tracker.ApplySettings();
+        Recompute();
+    }
+
+    private void SaveDebug_Click(object sender, RoutedEventArgs e)
+    {
+        if (_lastReading is null) { StatusText.Text = "Сначала нажмите «Старт», чтобы программа сделала хотя бы один снимок."; return; }
+        var dir = Path.Combine(AppSettings.DataDir, "debug", DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss"));
+        Directory.CreateDirectory(dir);
+        SavePng(_lastReading.Raw, Path.Combine(dir, "screen.png"));
+        SavePng(_lastReading.Preview, Path.Combine(dir, "seen.png"));
+        File.WriteAllText(Path.Combine(dir, "info.txt"),
+            $"Режим: {_settings.Mode}\nОбласть: {_settings.Region}\nКолесо: {_settings.Wheel}\nOCR: {_lastReading.RawText}\n");
+        Process.Start(new ProcessStartInfo("explorer.exe", dir) { UseShellExecute = true });
+    }
+
+    private static void SavePng(System.Windows.Media.Imaging.BitmapSource src, string path)
+    {
+        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(src));
+        using var fs = File.Create(path);
+        enc.Save(fs);
     }
 
     private void OpenData_Click(object sender, RoutedEventArgs e)

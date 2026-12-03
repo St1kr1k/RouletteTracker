@@ -19,7 +19,7 @@ public sealed class Tracker
     public List<Spin> Spins { get; }
     public bool Running => _timer.IsEnabled;
 
-    public event Action<Spin>? SpinsChanged;
+    public event Action? SpinsChanged;
     public event Action<ScreenReading>? Read;
     public event Action<string>? Status;
 
@@ -94,6 +94,27 @@ public sealed class Tracker
         Status?.Invoke("Новая сессия: следующий прокрут не будет связан с предыдущим.");
     }
 
+    /// <summary>Стереть все записи (копия остаётся в backups) и начать с нуля.</summary>
+    public void ResetAll()
+    {
+        try
+        {
+            if (File.Exists(AppSettings.SpinsPath))
+            {
+                var dir = Path.Combine(AppSettings.DataDir, "backups");
+                Directory.CreateDirectory(dir);
+                File.Copy(AppSettings.SpinsPath, Path.Combine(dir, $"before-reset-{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.jsonl"), overwrite: true);
+            }
+        }
+        catch (IOException) { }
+        Spins.Clear();
+        _store.Rewrite(Spins);
+        _sessions = NewSessionTracker();
+        ResetDetectors();
+        Status?.Invoke("Все записи стёрты. Копия старых — в папке backups.");
+        SpinsChanged?.Invoke();
+    }
+
     public void AddManual(int number) => Add(number, SpinSource.Manual, knownConsecutive: true);
 
     public void FixLast(int number)
@@ -101,7 +122,7 @@ public sealed class Tracker
         if (Spins.Count == 0) return;
         Spins[^1] = Spins[^1] with { Number = number, Source = SpinSource.Manual };
         _store.Rewrite(Spins);
-        SpinsChanged?.Invoke(Spins[^1]);
+        SpinsChanged?.Invoke();
     }
 
     public void RemoveLast()
@@ -111,7 +132,7 @@ public sealed class Tracker
         Spins.RemoveAt(Spins.Count - 1);
         _store.Rewrite(Spins);
         _sessions.MarkUncertain(); // неизвестно, что было между оставшимся и следующим
-        SpinsChanged?.Invoke(removed);
+        SpinsChanged?.Invoke();
     }
 
     private void Add(int number, SpinSource source, bool knownConsecutive)
@@ -121,7 +142,8 @@ public sealed class Tracker
         var spin = new Spin(now, number, session, linked, source);
         Spins.Add(spin);
         _store.Append(spin);
-        SpinsChanged?.Invoke(spin);
+        if (source != SpinSource.Manual) Status?.Invoke($"Записано: {Wheel.Label(number)} ({now:HH:mm:ss})");
+        SpinsChanged?.Invoke();
     }
 
     private async Task TickAsync()
@@ -132,7 +154,9 @@ public sealed class Tracker
         {
             var region = _settings.Region;
             var mode = _settings.Preprocess;
-            var reading = await Task.Run(() => _reader.ReadAsync(region, mode));
+            var detect = _settings.Mode;
+            var wheel = _settings.Wheel;
+            var reading = await Task.Run(() => _reader.ReadAsync(region, mode, detect, wheel));
             Read?.Invoke(reading);
             Process(reading);
         }
@@ -154,21 +178,34 @@ public sealed class Tracker
             return;
         }
 
-        var ordered = (_settings.HistoryVertical
-                ? reading.Words.OrderBy(w => w.Y)
-                : reading.Words.OrderBy(w => w.X))
-            .SelectMany(w => NumberParser.ParseWord(w.Text, wheel))
-            .ToList();
-        if (!_settings.HistoryNewestFirst) ordered.Reverse();
+        // Плашки уже прочитаны сверху вниз (или слева направо) с проверкой цвета.
+        List<int>? ordered = reading.History?.ToList();
+        if (ordered is not null && !_settings.HistoryNewestFirst) ordered.Reverse();
 
-        var upd = _history.Feed(ordered.Count == 0 ? null : ordered);
+        var upd = _history.Feed(ordered);
         if (upd is null) return;
-        if (upd.Discontinuity)
+        if (upd.Initial)
         {
-            _sessions.BreakSession();
-            Status?.Invoke("Полоска истории сменилась целиком — начата новая сессия.");
+            ImportVisible(upd.NewSpins);
             return;
         }
         foreach (var n in upd.NewSpins) Add(n, SpinSource.History, knownConsecutive: true);
+    }
+
+    /// <summary>
+    /// Числа, которые уже были в списке на экране: записываем те, которых ещё нет.
+    /// Если список продолжает уже записанное — продолжаем, иначе это новая сессия.
+    /// </summary>
+    private void ImportVisible(IReadOnlyList<int> visible)
+    {
+        var recorded = Spins.TakeLast(60).Select(s => s.Number).ToList();
+        int? start = HistoryAligner.NewStart(recorded, visible);
+        if (start is null) _sessions.BreakSession();
+        int from = start ?? 0;
+        for (int i = from; i < visible.Count; i++) Add(visible[i], SpinSource.History, knownConsecutive: true);
+        int added = visible.Count - from;
+        Status?.Invoke(added == 0
+            ? "Список на экране уже записан — ждём новые прокруты."
+            : $"Подхвачено из списка на экране: {added} чисел.");
     }
 }

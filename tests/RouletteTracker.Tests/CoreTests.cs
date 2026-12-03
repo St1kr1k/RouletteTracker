@@ -130,14 +130,17 @@ public class DetectorTests
         int[] h1 = [5, 8, 1, 9, 30];
         int[] h2 = [19, 19, 5, 8, 1];      // два новых: 19, 19
         int[] h3 = [36, 28, 19, 19, 5];    // два новых: 28, 36
-        Assert.Null(d.Feed(h1)); Assert.Null(d.Feed(h1));
+        Assert.Null(d.Feed(h1));
+        var init = d.Feed(h1)!;
+        Assert.True(init.Initial);
+        Assert.Equal([30, 9, 1, 8, 5], init.NewSpins);
         Assert.Null(d.Feed(h2));
         Assert.Equal([19, 19], d.Feed(h2)!.NewSpins);
         Assert.Null(d.Feed(h3));
         Assert.Equal([28, 36], d.Feed(h3)!.NewSpins);
         var junk = new[] { 1, 2, 3, 4, 6 };
         d.Feed(junk);
-        Assert.True(d.Feed(junk)!.Discontinuity);
+        Assert.True(d.Feed(junk)!.Initial);
     }
 }
 
@@ -157,6 +160,23 @@ public class StorageTests
     }
 }
 
+public class PlateReaderTests
+{
+    [Fact]
+    public void FindsPlatesOnRealScreenshot()
+    {
+        // Вырезка из скриншота GTA 5 RP: список 18, 19, 35, 14, 36, 18 + иконка микрофона.
+        var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "gta_history_155x400.bgra"));
+        var plates = PlateReader.Find(bytes, 155, 400);
+        Assert.Equal(
+            [PocketColor.Red, PocketColor.Red, PocketColor.Black, PocketColor.Red, PocketColor.Red, PocketColor.Red],
+            plates.Select(p => p.Color!.Value));
+        Assert.True(plates.Zip(plates.Skip(1)).All(t => t.First.Top < t.Second.Top));
+        Assert.False(PlateReader.Matches(12, PocketColor.Black));
+        Assert.True(PlateReader.Matches(35, PocketColor.Black));
+    }
+}
+
 public class GtaRpHistoryTests
 {
     private static HistoryUpdate? Twice(HistoryDetector d, params int[] list)
@@ -169,11 +189,22 @@ public class GtaRpHistoryTests
     public void ListGrowingFromOneItem()
     {
         var d = new HistoryDetector();
-        Assert.Null(Twice(d, 18));
+        Assert.True(Twice(d, 18)!.Initial);
         Assert.Equal([36], Twice(d, 36, 18)!.NewSpins);
         Assert.Equal([14], Twice(d, 14, 36, 18)!.NewSpins);
         Assert.Equal([35, 19], Twice(d, 19, 35, 14, 36, 18)!.NewSpins);
         Assert.Equal([18], Twice(d, 18, 19, 35, 14, 36, 18)!.NewSpins);
+    }
+
+    [Fact]
+    public void VisibleListIsImportedWithoutDuplicates()
+    {
+        int[] recorded = [7, 18, 36, 14];
+        // На экране (от старых к новым): 18, 36, 14 уже записаны, 35 и 19 — новые.
+        Assert.Equal(3, HistoryAligner.NewStart(recorded, [18, 36, 14, 35, 19]));
+        Assert.Equal(4, HistoryAligner.NewStart(recorded, [7, 18, 36, 14]));   // ничего нового
+        Assert.Null(HistoryAligner.NewStart(recorded, [1, 2, 3, 4]));          // другой стол
+        Assert.Null(HistoryAligner.NewStart([], [5, 6]));
     }
 
     [Fact]

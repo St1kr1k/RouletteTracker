@@ -243,6 +243,8 @@
                                     <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
                                         <TextBlock x:Name="OcrText" FontFamily="Consolas" Foreground="#E8E8EC" TextWrapping="Wrap" />
                                         <TextBlock x:Name="StatusText" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="#7FB2FF" />
+                                        <Button Content="Сохранить кадр для отладки" Click="SaveDebug_Click" HorizontalAlignment="Left" Margin="0,8,0,0"
+                                                ToolTip="Сохраняет то, что видит программа, в папку debug — пришлите эти картинки, если числа не читаются" />
                                     </StackPanel>
                                 </Grid>
                             </StackPanel>
@@ -354,6 +356,8 @@
                                 <TextBlock Text="ДАННЫЕ" Style="{StaticResource H}" />
                                 <WrapPanel>
                                     <Button Content="Открыть папку с данными" Click="OpenData_Click" />
+                                    <Button Content="Стереть все записи…" Click="ResetData_Click" />
+                                    <Button Content="Сбросить настройки…" Click="ResetSettings_Click" />
                                 </WrapPanel>
                                 <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0"
                                            Text="Программа только делает снимки выбранной области экрана и распознаёт цифры встроенным OCR Windows. Она не читает память игры, не меняет её файлы и ничего не нажимает за вас. Окошко видно поверх игры в режиме «Оконный без рамки» или «В окне»." />

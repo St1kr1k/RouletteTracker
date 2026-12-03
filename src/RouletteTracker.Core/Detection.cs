@@ -115,7 +115,33 @@ public sealed class ResultDetector
     }
 }
 
-public sealed record HistoryUpdate(IReadOnlyList<int> NewSpins, bool Discontinuity);
+/// <param name="NewSpins">Новые числа, от старых к новым.</param>
+/// <param name="Initial">
+/// true — это весь видимый список целиком (первый кадр или список сменился полностью),
+/// его нужно сверить с уже записанным (<see cref="HistoryAligner.NewStart"/>), чтобы не задвоить.
+/// </param>
+public sealed record HistoryUpdate(IReadOnlyList<int> NewSpins, bool Initial);
+
+public static class HistoryAligner
+{
+    /// <summary>
+    /// С какого места видимого списка (от старых к новым) начинаются ещё не записанные числа.
+    /// null — связи с записанным нет (другой стол или прошло много времени).
+    /// </summary>
+    public static int? NewStart(IReadOnlyList<int> recorded, IReadOnlyList<int> visible, int minOverlap = 3)
+    {
+        for (int p = visible.Count; p >= 1; p--)
+        {
+            int o = Math.Min(p, recorded.Count);
+            if (o == 0 || o < Math.Min(minOverlap, p)) continue;
+            bool match = true;
+            for (int i = 0; i < o && match; i++)
+                match = visible[p - o + i] == recorded[recorded.Count - o + i];
+            if (match) return p;
+        }
+        return null;
+    }
+}
 
 /// <summary>
 /// Режим «Полоска истории»: на экране ряд последних чисел. Новый прокрут = ряд сдвинулся.
@@ -142,21 +168,21 @@ public sealed class HistoryDetector
         if (_candidateCount < ConfirmFrames) return null;
 
         var cur = _candidate;
-        if (_baseline is null)
+        if (_baseline is null || FindShift(_baseline, cur, MinOverlap) is null)
         {
+            // Первый кадр или список сменился целиком — отдаём весь список (от старых к новым).
             _baseline = cur;
-            return null;
+            return new HistoryUpdate(cur.Reverse().ToList(), Initial: true);
         }
         if (_baseline.SequenceEqual(cur)) return null;
 
         int? shift = FindShift(_baseline, cur, MinOverlap);
         _baseline = cur;
-        if (shift is null) return new HistoryUpdate([], Discontinuity: true);
         if (shift == 0) return null; // тот же список, просто нижнее (старое) число прочиталось иначе
 
         var fresh = new List<int>(shift.Value);
         for (int i = shift.Value - 1; i >= 0; i--) fresh.Add(cur[i]); // старые → новые
-        return new HistoryUpdate(fresh, Discontinuity: false);
+        return new HistoryUpdate(fresh, Initial: false);
     }
 
     /// <summary>

@@ -47,6 +47,23 @@ public sealed class AppSettings
     public static string SpinsPath => Path.Combine(DataDir, "spins.jsonl");
     public static string HypothesesPath => Path.Combine(DataDir, "hypotheses.json");
 
+    /// <summary>Все настройки по умолчанию (под стол GTA 5 RP).</summary>
+    public void ResetToDefaults()
+    {
+        Region = null;
+        Wheel = WheelType.American;
+        Mode = DetectMode.History;
+        Preprocess = Preprocess.BrightText;
+        HistoryVertical = true;
+        HistoryNewestFirst = true;
+        IntervalMs = 400;
+        MaxGapMinutes = 3;
+        OverlayEnabled = true;
+        OverlayLeft = double.NaN;
+        OverlayTop = double.NaN;
+        Version = CurrentVersion;
+    }
+
     public static AppSettings Load()
     {
         var s = JsonFile.LoadOrDefault<AppSettings>(SettingsPath);
