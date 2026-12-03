@@ -154,7 +154,7 @@ public sealed class OverlayWindow : Window
 
         if (report is null) { _footer.Text = ""; return; }
         string accuracy = "Точность раньше: " + ReportText.PredictorCheck(report.PredictorCheck);
-        string data = report.EnoughData ? "" : $"\nДанных {report.ValidTransitions}/300 — пока первые намёки.";
+        string data = report.EnoughData ? "" : $"\nПар собрано: {report.ValidTransitions}. Чем больше, тем точнее (после ~300 уже увереннее).";
         string signal = report.EnoughData && report.AnySignal ? "\nЕсть сигнал — см. «Статистика»." : "";
         _footer.Text = accuracy + data + signal;
         _footer.Foreground = signal.Length > 0 ? Visuals.Gold : Visuals.Dim;
