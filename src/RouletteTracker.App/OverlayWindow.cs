@@ -121,7 +121,17 @@ public sealed class OverlayWindow : Window
         // Прогноз: три фишки, лучшая — с золотым свечением
         _bets.Children.Clear();
         _reasons.Children.Clear();
-        if (top.Count > 0)
+        if (top.Count == 0)
+        {
+            _meter.Content = Visuals.Meter(0);
+            _strength.Text = "";
+            _strength.Foreground = Visuals.Muted;
+            var msg = Visuals.Label(session.Count == 0
+                    ? "Прогноз появится после первого числа сессии."
+                    : $"После {Wheel.Label(session[^1].Number)} пар ещё не было — ждём.", 12, Visuals.Muted);
+            _reasons.Children.Add(msg);
+        }
+        else
         {
             int level = Predictor.StrengthLevel(top[0], pockets);
             _meter.Content = Visuals.Meter(level);

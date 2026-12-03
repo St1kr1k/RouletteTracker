@@ -9,25 +9,30 @@ public sealed record PredictorBacktest(int Bets, int Hits, double ExpectedRate, 
 }
 
 /// <summary>
-/// Модель «что выпадет следующим»: учитывает два последних числа, последнее число и общую частоту.
-/// Чем меньше данных о паре, тем сильнее прогноз опирается на более общий уровень (сглаживание),
-/// поэтому один случайный повтор не перевешивает всё. Самые вероятные числа показываются всегда,
-/// даже если перевес маленький.
+/// Модель «что выпадет следующим» — ТОЛЬКО по парам: что выпадало после последнего числа
+/// (и после двух последних, если такие тройки уже были). Общая частота чисел не учитывается
+/// (по просьбе владельца: «просто часто выпадает» — это рандом).
+/// Предлагаются только числа, которые реально шли после последнего; при равенстве — то, что было позже.
 /// </summary>
 public sealed class Predictor
 {
-    private const double Alpha1 = 5;  // «вес» общей частоты против статистики после последнего числа
+    private const double Alpha1 = 5;  // сглаживание к равным шансам: одна случайная пара не даёт 100%
     private const double Alpha2 = 3;  // «вес» уровня 1 против статистики после двух последних чисел
 
     private readonly int _k;
     private readonly int[] _count;
     private readonly int[,] _t1;
     private readonly int[] _n1;
+    private readonly int[,] _seen1; // когда пара встречалась последний раз (для равенства счётчиков)
+    private int _clock;
     private readonly Dictionary<(int, int), int[]> _t2 = [];
     private readonly Dictionary<(int, int), int> _n2 = [];
     private int _total;
 
     public int Pockets => _k;
+
+    /// <summary>Сколько раз уже было продолжение после числа.</summary>
+    public int TransitionsFrom(int x) => _n1[x];
 
     public Predictor(int pockets)
     {
@@ -35,6 +40,7 @@ public sealed class Predictor
         _count = new int[pockets];
         _t1 = new int[pockets, pockets];
         _n1 = new int[pockets];
+        _seen1 = new int[pockets, pockets];
     }
 
     /// <summary>Строит модель по всем прокрутам; цепочки — только внутри сессии без пропусков.</summary>
@@ -69,6 +75,7 @@ public sealed class Predictor
         if (prev is not int x) return;
         _t1[x, cur]++;
         _n1[x]++;
+        _seen1[x, cur] = ++_clock;
         if (prev2 is not int w) return;
         var key = (w, x);
         if (!_t2.TryGetValue(key, out var row)) _t2[key] = row = new int[_k];
@@ -79,7 +86,7 @@ public sealed class Predictor
     public double[] Probabilities(int? prev2, int? prev)
     {
         var p = new double[_k];
-        for (int y = 0; y < _k; y++) p[y] = (_count[y] + 1.0) / (_total + _k);
+        for (int y = 0; y < _k; y++) p[y] = 1.0 / _k; // без общей частоты: все числа равны
         if (prev is not int x) return p;
 
         for (int y = 0; y < _k; y++) p[y] = (_t1[x, y] + Alpha1 * p[y]) / (_n1[x] + Alpha1);
@@ -90,11 +97,14 @@ public sealed class Predictor
         return p;
     }
 
+    /// <summary>До <paramref name="top"/> чисел, которые уже выпадали после последнего; пусто — пар ещё нет.</summary>
     public IReadOnlyList<Prediction> Predict(int? prev2, int? prev, int top = 3)
     {
+        if (prev is not int x) return [];
         var p = Probabilities(prev2, prev);
         return Enumerable.Range(0, _k)
-            .OrderByDescending(y => p[y]).ThenByDescending(y => _count[y]).ThenBy(y => y)
+            .Where(y => _t1[x, y] > 0)
+            .OrderByDescending(y => p[y]).ThenByDescending(y => _seen1[x, y]).ThenBy(y => y)
             .Take(top)
             .Select(y => new Prediction(y, p[y], Reason(prev2, prev, y)))
             .ToList();
@@ -107,7 +117,7 @@ public sealed class Predictor
             return $"после {L(w)}, {L(x)} было {L(y)}: {row[y]} из {_n2[(w, x)]}";
         if (prev is int x1 && _t1[x1, y] > 0)
             return $"после {L(x1)} было {L(y)}: {_t1[x1, y]} из {_n1[x1]}";
-        return _total == 0 ? "данных ещё нет" : $"всего выпадало {_count[y]} из {_total}";
+        return "";
     }
 
     /// <summary>
@@ -118,18 +128,24 @@ public sealed class Predictor
     {
         int k = Wheel.PocketCount(wheel);
         var model = new Predictor(k);
-        int seen = 0, bets = 0, hits = 0;
+        int seen = 0, bets = 0, hits = 0, picked = 0;
         foreach (var (a, b, cur) in Chain(spins, wheel))
         {
             if (seen >= warmup && b is not null)
             {
-                bets++;
-                if (model.Predict(a, b, top).Any(p => p.Number == cur)) hits++;
+                var pred = model.Predict(a, b, top);
+                if (pred.Count > 0)
+                {
+                    bets++;
+                    picked += pred.Count;
+                    if (pred.Any(p => p.Number == cur)) hits++;
+                }
             }
             model.Learn(a, b, cur);
             seen++;
         }
-        double rate = (double)top / k;
+        // Если после числа было меньше 3 разных продолжений, ставка была на меньшее число чисел.
+        double rate = bets == 0 ? (double)top / k : (double)picked / bets / k;
         return new PredictorBacktest(bets, hits, rate, StatMath.BinomialUpperTail(hits, bets, rate));
     }
 

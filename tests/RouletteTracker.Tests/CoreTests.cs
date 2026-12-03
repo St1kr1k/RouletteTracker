@@ -283,7 +283,8 @@ public class StatsTests
     public void PredictorAlwaysGivesThreeAndFindsPattern()
     {
         var empty = Predictor.Build([], WheelType.European);
-        Assert.Equal(3, empty.Predict(null, null).Count);
+        Assert.Empty(empty.Predict(null, null));
+        Assert.Empty(empty.Predict(null, 5));
 
         var spins = Generate(3000, (p, r) => p == 19 && r.NextDouble() < 0.3 ? 19 : r.Next(37), 3);
         var model = Predictor.Build(spins, WheelType.European);
@@ -292,6 +293,18 @@ public class StatsTests
         Assert.Equal(19, top[0].Number);
         Assert.Contains("после 19", top[0].Reason);
         Assert.NotEmpty(ReportText.Predictions(top, 37));
+    }
+
+    [Fact]
+    public void FrequentNumberWithoutPairIsNotSuggested()
+    {
+        // 10 выпадает очень часто, но никогда сразу после 7 — после 7 его быть не должно.
+        var t = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        int[] seq = [10, 10, 10, 10, 10, 7, 3, 10, 10, 10, 7, 3, 10, 10, 7, 22];
+        var spins = seq.Select((n, i) => new Spin(t.AddSeconds(40 * i), n, 1, i > 0, SpinSource.Manual)).ToList();
+        var top = Predictor.Build(spins, WheelType.European).Predict(10, 7);
+        Assert.Equal([3, 22], top.Select(p => p.Number));
+        Assert.DoesNotContain(top, p => p.Number == 10);
     }
 
     [Fact]

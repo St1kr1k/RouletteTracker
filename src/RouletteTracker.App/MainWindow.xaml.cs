@@ -201,7 +201,19 @@ public partial class MainWindow : Window
     {
         PredictionPanel.Children.Clear();
         ReasonPanel.Children.Clear();
-        if (top.Count == 0 || _report is null) return;
+        if (_report is null) return;
+        AccuracyText.Text = "Точность прогноза на прошлых прокрутах: " + ReportText.PredictorCheck(_report.PredictorCheck);
+        if (top.Count == 0)
+        {
+            MeterHost.Content = Visuals.Meter(0, 72);
+            StrengthText.Text = "";
+            var last = _tracker.SessionOpen ? _tracker.Spins.LastOrDefault() : null;
+            ReasonPanel.Children.Add(Visuals.Label(last is null
+                ? "Прогноз появится после первого числа сессии: показываются только пары «после X → Y»."
+                : $"После {Wheel.Label(last.Number)} пар ещё не было — прогноз появится, когда наберутся данные.",
+                13, Visuals.Muted));
+            return;
+        }
 
         int level = Predictor.StrengthLevel(top[0], _report.Pockets);
         MeterHost.Content = Visuals.Meter(level, 72);
