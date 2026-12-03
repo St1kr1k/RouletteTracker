@@ -6,7 +6,7 @@ where dotnet >nul 2>nul || (
   pause & exit /b 1
 )
 dotnet test tests\RouletteTracker.Tests || (pause & exit /b 1)
-dotnet publish src\RouletteTracker.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish || (pause & exit /b 1)
+dotnet publish src\RouletteTracker.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o publish || (pause & exit /b 1)
 echo.
 echo Готово: publish\RouletteTracker.exe
 pause
