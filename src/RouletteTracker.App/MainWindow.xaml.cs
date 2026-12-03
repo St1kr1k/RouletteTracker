@@ -19,6 +19,8 @@ public partial class MainWindow : Window
     private List<Hypothesis> _hypotheses = JsonFile.LoadOrDefault<List<Hypothesis>>(AppSettings.HypothesesPath);
     private AnalysisReport? _report;
     private ScreenReading? _lastReading;
+    private UpdateInfo? _update;
+    private readonly System.Windows.Threading.DispatcherTimer _updateTimer = new() { Interval = TimeSpan.FromHours(3) };
     private bool _loading = true;
 
     public MainWindow()
@@ -60,6 +62,11 @@ public partial class MainWindow : Window
     {
         Loaded += (_, _) =>
         {
+            Updater.CleanupOld();
+            SubtitleText.Text = $"запись прокрутов и прогноз топ-3 · {Updater.CurrentLabel}";
+            _updateTimer.Tick += async (_, _) => await CheckUpdateAsync();
+            _updateTimer.Start();
+            _ = CheckUpdateAsync();
             PlaceOverlay();
             if (_settings.OverlayEnabled) _overlay.Show();
             Recompute();
@@ -416,6 +423,36 @@ public partial class MainWindow : Window
     {
         _settings.OverlayLeft = _overlay.Left;
         _settings.OverlayTop = _overlay.Top;
+    }
+
+    private async Task CheckUpdateAsync()
+    {
+        var info = await Updater.CheckAsync();
+        if (info is null) return;
+        _update = info;
+        UpdateButton.Content = $"⬇  Обновить до {info.Tag}";
+        UpdateButton.Visibility = Visibility.Visible;
+    }
+
+    private async void Update_Click(object sender, RoutedEventArgs e)
+    {
+        if (_update is null) return;
+        UpdateButton.IsEnabled = false;
+        try
+        {
+            if (_tracker.Running) _tracker.Stop();
+            var progress = new Progress<double>(p => UpdateButton.Content = $"Скачиваю… {p * 100:0}%");
+            await Updater.InstallAsync(_update, progress);
+            Close(); // новая версия уже запущена; данные остаются в %APPDATA%
+        }
+        catch (Exception ex)
+        {
+            UpdateButton.IsEnabled = true;
+            UpdateButton.Content = $"⬇  Обновить до {_update.Tag}";
+            MessageBox.Show(this, "Не удалось обновиться: " + ex.Message +
+                "\n\nМожно скачать вручную на странице релизов GitHub.", "Обновление",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private void ResetData_Click(object sender, RoutedEventArgs e)
