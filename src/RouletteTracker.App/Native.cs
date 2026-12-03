@@ -15,6 +15,16 @@ internal static class Native
     [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
     [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
     [DllImport("user32.dll")] private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint affinity);
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    /// <summary>Тёмный заголовок окна (Windows 10 20H1+ / 11).</summary>
+    public static void UseDarkTitleBar(Window w)
+    {
+        var hwnd = new WindowInteropHelper(w).Handle;
+        int on = 1;
+        if (DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)) != 0)
+            DwmSetWindowAttribute(hwnd, 19, ref on, sizeof(int));
+    }
 
     /// <summary>Окошко пропускает клики в игру и не попадает в собственный снимок экрана.</summary>
     public static void SetOverlayStyle(Window w, bool clickThrough)

@@ -133,6 +133,13 @@ public sealed class Predictor
         return new PredictorBacktest(bets, hits, rate, StatMath.BinomialUpperTail(hits, bets, rate));
     }
 
+    /// <summary>Уровень 0..3 для индикатора силы намёка.</summary>
+    public static int StrengthLevel(Prediction best, int pockets)
+    {
+        double ratio = best.Probability * pockets;
+        return ratio >= 2.0 ? 3 : ratio >= 1.4 ? 2 : ratio >= 1.1 ? 1 : 0;
+    }
+
     /// <summary>Словами: насколько лучшее число вероятнее обычного.</summary>
     public static string Strength(Prediction best, int pockets)
     {

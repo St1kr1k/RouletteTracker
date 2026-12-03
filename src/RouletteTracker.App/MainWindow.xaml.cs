@@ -1,5 +1,6 @@
 using System.IO;
-using System.Collections.ObjectModel;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
@@ -10,18 +11,11 @@ using RouletteTracker.Core;
 
 namespace RouletteTracker.App;
 
-public sealed record Chip(string Label, Brush Brush, double Opacity, string Tip);
-
 public partial class MainWindow : Window
 {
-    private static readonly Brush Red = Frozen(Color.FromRgb(200, 40, 40));
-    private static readonly Brush Black = Frozen(Color.FromRgb(30, 30, 30));
-    private static readonly Brush Green = Frozen(Color.FromRgb(30, 140, 60));
-
     private readonly AppSettings _settings = AppSettings.Load();
     private readonly Tracker _tracker;
     private readonly OverlayWindow _overlay = new();
-    private readonly ObservableCollection<Chip> _chips = [];
     private List<Hypothesis> _hypotheses = JsonFile.LoadOrDefault<List<Hypothesis>>(AppSettings.HypothesesPath);
     private AnalysisReport? _report;
     private bool _loading = true;
@@ -37,7 +31,7 @@ public partial class MainWindow : Window
             PreviewImage.Source = r.Preview;
             OcrText.Text = "OCR: " + (string.IsNullOrWhiteSpace(r.RawText) ? "(пусто)" : r.RawText.Replace('\n', ' '));
         };
-        SessionChips.ItemsSource = _chips;
+        SourceInitialized += (_, _) => Native.UseDarkTitleBar(this);
 
         ModeBox.SelectedIndex = (int)_settings.Mode;
         WheelBox.SelectedIndex = (int)_settings.Wheel;
@@ -63,13 +57,6 @@ public partial class MainWindow : Window
             _settings.Save();
             _overlay.Close();
         };
-    }
-
-    private static Brush Frozen(Color c)
-    {
-        var b = new SolidColorBrush(c);
-        b.Freeze();
-        return b;
     }
 
     // ---------- отслеживание ----------
@@ -107,6 +94,9 @@ public partial class MainWindow : Window
     {
         StartButton.IsEnabled = !_tracker.Running;
         StopButton.IsEnabled = _tracker.Running;
+        LiveDot.Background = _tracker.Running ? Visuals.Live : Visuals.Dim;
+        LiveText.Text = _tracker.Running ? "идёт запись" : "остановлено";
+        LiveText.Foreground = _tracker.Running ? Visuals.Live : Visuals.Muted;
         Recompute();
     }
 
@@ -171,30 +161,148 @@ public partial class MainWindow : Window
         var session = last is null ? [] : _tracker.Spins.Where(s => s.Session == last.Session).ToList();
         bool sessionOpen = _tracker.SessionOpen && last is not null;
 
-        _chips.Clear();
+        // Лента сессии
+        SessionPanel.Children.Clear();
         foreach (var s in session.TakeLast(60))
         {
-            var brush = Wheel.ColorOf(s.Number) switch
-            {
-                PocketColor.Red => Red,
-                PocketColor.Green => Green,
-                _ => Black,
-            };
-            _chips.Add(new Chip(Wheel.Label(s.Number), brush, s.Linked ? 1 : 0.45,
-                $"{s.Time:HH:mm:ss} · {s.Source}" + (s.Linked ? "" : " · не связан с предыдущим")));
+            var chip = Visuals.Chip(s.Number, 32, opacity: s.Linked ? 1 : 0.4);
+            chip.Margin = new Thickness(0, 0, 5, 5);
+            chip.ToolTip = $"{s.Time:HH:mm:ss} · {s.Source}" + (s.Linked ? "" : " · не связан с предыдущим");
+            SessionPanel.Children.Add(chip);
         }
         SessionHeader.Text = sessionOpen
-            ? $"Текущая сессия №{last!.Session}: {session.Count} прокрутов (последние 60)"
-            : last is null ? "Прокрутов пока нет" : $"Последняя сессия №{last.Session}: {session.Count} прокрутов. Новый прокрут начнёт новую сессию.";
+            ? $"СЕССИЯ №{last!.Session} · {session.Count} ПРОКРУТОВ"
+            : last is null ? "ПРОКРУТОВ ПОКА НЕТ" : $"ПОСЛЕДНЯЯ СЕССИЯ №{last.Session} · {session.Count} · СЛЕДУЮЩИЙ ПРОКРУТ НАЧНЁТ НОВУЮ";
 
         // Прогноз: два последних числа текущей сессии (если цепочка без пропусков).
         int? prev = sessionOpen ? last!.Number : null;
         int? prev2 = sessionOpen && last!.Linked && session.Count >= 2 ? session[^2].Number : null;
         var top = Predictor.Build(_tracker.Spins, _settings.Wheel).Predict(prev2, prev);
-        PredictionText.Text = ReportText.Predictions(top, _report.Pockets) +
-                              "\nТочность на прошлых прокрутах: " + ReportText.PredictorCheck(_report.PredictorCheck);
+        DrawPrediction(top);
+        DrawStats(top);
 
-        _overlay.Update(_report, sessionOpen ? last : null, sessionOpen ? session.Count : 0, _tracker.Running, top);
+        _overlay.Update(_report, sessionOpen ? session : [], _tracker.Running, top);
+    }
+
+    private void DrawPrediction(IReadOnlyList<Prediction> top)
+    {
+        PredictionPanel.Children.Clear();
+        ReasonPanel.Children.Clear();
+        if (top.Count == 0 || _report is null) return;
+
+        int level = Predictor.StrengthLevel(top[0], _report.Pockets);
+        MeterHost.Content = Visuals.Meter(level, 72);
+        StrengthText.Text = Predictor.Strength(top[0], _report.Pockets);
+        StrengthText.Foreground = level >= 2 ? Visuals.Gold : Visuals.Muted;
+
+        for (int i = 0; i < top.Count; i++)
+        {
+            var p = top[i];
+            var col = new StackPanel { Margin = new Thickness(0, 0, 28, 0) };
+            col.Children.Add(Visuals.Chip(p.Number, 72, highlight: i == 0));
+            var pct = Visuals.Label($"{p.Probability * 100:0.0}%", 16, i == 0 ? Visuals.Gold : Visuals.Text, FontWeights.SemiBold);
+            pct.HorizontalAlignment = HorizontalAlignment.Center;
+            pct.Margin = new Thickness(0, 6, 0, 0);
+            col.Children.Add(pct);
+            PredictionPanel.Children.Add(col);
+
+            var line = new TextBlock { FontSize = 12.5, Margin = new Thickness(0, 2, 0, 2), TextWrapping = TextWrapping.Wrap };
+            line.Inlines.Add(new System.Windows.Documents.Run(Wheel.Label(p.Number).PadLeft(2) + "   ")
+                { FontWeight = FontWeights.Bold, Foreground = Visuals.Text, FontFamily = new FontFamily("Consolas") });
+            line.Inlines.Add(new System.Windows.Documents.Run(p.Reason) { Foreground = Visuals.Muted });
+            ReasonPanel.Children.Add(line);
+        }
+        AccuracyText.Text = "Точность прогноза на прошлых прокрутах: " + ReportText.PredictorCheck(_report.PredictorCheck);
+    }
+
+    private void DrawStats(IReadOnlyList<Prediction> top)
+    {
+        if (_report is null) return;
+        var r = _report;
+        VerdictText.Text = ReportText.Verdict(r);
+        VerdictText.Foreground = r.EnoughData && r.AnySignal ? Visuals.Gold : Visuals.Text;
+
+        KpiGrid.Children.Clear();
+        AddKpi("ПРОКРУТОВ", r.TotalSpins.ToString());
+        AddKpi("СЕССИЙ", r.Sessions.ToString());
+        AddKpi("ПАР В СТАТИСТИКЕ", r.ValidTransitions.ToString());
+        AddKpi("ТОЧНОСТЬ ТОП-3", r.PredictorCheck.Bets == 0 ? "—" : $"{r.PredictorCheck.HitRate * 100:0.0}%",
+            $"наугад {r.PredictorCheck.ExpectedRate * 100:0.0}%");
+
+        // Стол: 0 (и 00) слева, дальше 12 колонок по 3 числа, как на настоящем столе.
+        TableGrid.Children.Clear();
+        TableGrid.ColumnDefinitions.Clear();
+        TableGrid.RowDefinitions.Clear();
+        TableGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) });
+        for (int c = 0; c < 12; c++) TableGrid.ColumnDefinitions.Add(new ColumnDefinition());
+        for (int row = 0; row < 3; row++) TableGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(52) });
+
+        var predicted = top.Select(p => p.Number).ToHashSet();
+        double expected = r.TotalSpins / (double)r.Pockets;
+
+        if (r.Wheel == WheelType.American)
+        {
+            var zeros = new UniformGrid { Rows = 2 };
+            zeros.Children.Add(Cell(0, r, expected, predicted));
+            zeros.Children.Add(Cell(Wheel.DoubleZero, r, expected, predicted));
+            Grid.SetRowSpan(zeros, 3);
+            TableGrid.Children.Add(zeros);
+        }
+        else
+        {
+            var zero = Cell(0, r, expected, predicted);
+            Grid.SetRowSpan(zero, 3);
+            TableGrid.Children.Add(zero);
+        }
+        for (int c = 1; c <= 12; c++)
+        for (int row = 0; row < 3; row++)
+        {
+            var cell = Cell(3 * c - row, r, expected, predicted);
+            Grid.SetColumn(cell, c);
+            Grid.SetRow(cell, row);
+            TableGrid.Children.Add(cell);
+        }
+    }
+
+    private void AddKpi(string title, string value, string? sub = null)
+    {
+        var p = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
+        p.Children.Add(Visuals.Label(title, 10.5, Visuals.Muted, FontWeights.SemiBold));
+        p.Children.Add(Visuals.Label(value, 22, Visuals.Text, FontWeights.Bold));
+        if (sub is not null) p.Children.Add(Visuals.Label(sub, 11, Visuals.Dim));
+        KpiGrid.Children.Add(p);
+    }
+
+    private static Border Cell(int n, AnalysisReport r, double expected, HashSet<int> predicted)
+    {
+        int count = r.Counts[n];
+        double ratio = expected > 0 ? count / expected : 0;
+        bool hot = r.TotalSpins >= r.Pockets && ratio >= 1.3;
+        bool isPred = predicted.Contains(n);
+
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var num = Visuals.Label(Wheel.Label(n), 15, Brushes.White, FontWeights.Bold);
+        num.HorizontalAlignment = HorizontalAlignment.Center;
+        num.TextWrapping = TextWrapping.NoWrap;
+        var cnt = Visuals.Label(count.ToString(), 10.5, new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)));
+        cnt.HorizontalAlignment = HorizontalAlignment.Center;
+        stack.Children.Add(num);
+        stack.Children.Add(cnt);
+
+        var border = new Border
+        {
+            Margin = new Thickness(2),
+            CornerRadius = new CornerRadius(6),
+            Background = Visuals.ChipFill(n),
+            BorderBrush = isPred || hot ? Visuals.Gold : new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
+            BorderThickness = new Thickness(isPred ? 2.5 : hot ? 1.5 : 1),
+            Child = stack,
+            ToolTip = $"{Wheel.Label(n)}: выпало {count} раз (в среднем {expected:0.0})",
+        };
+        if (isPred)
+            border.Effect = new System.Windows.Media.Effects.DropShadowEffect
+                { Color = Visuals.GoldColor, BlurRadius = 14, ShadowDepth = 0, Opacity = 0.9 };
+        return border;
     }
 
     private void Refresh_Click(object sender, RoutedEventArgs e) => Recompute();
