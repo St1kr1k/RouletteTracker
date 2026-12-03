@@ -49,6 +49,7 @@ public partial class MainWindow : Window
         WheelBox.SelectedIndex = (int)_settings.Wheel;
         PreprocessBox.SelectedIndex = (int)_settings.Preprocess;
         HistoryDirBox.SelectedIndex = _settings.HistoryVertical ? 1 : 0;
+        ScopeBox.SelectedIndex = (int)_settings.TableScope;
         NewestFirstBox.IsChecked = _settings.HistoryNewestFirst;
         GapBox.Text = _settings.MaxGapMinutes.ToString(CultureInfo.CurrentCulture);
         IntervalBox.Text = _settings.IntervalMs.ToString(CultureInfo.CurrentCulture);
@@ -209,7 +210,8 @@ public partial class MainWindow : Window
         DrawPrediction(top);
         DrawStats(top);
 
-        _overlay.Update(_report, sessionOpen ? session : [], _tracker.Running, top);
+        _overlay.Update(_report, sessionOpen ? session : [], _tracker.Running, top, MissingNumbers(),
+            _settings.TableScope == TableScope.SinceMark ? "с обнуления" : "за сессию");
     }
 
     private void DrawPrediction(IReadOnlyList<Prediction> top)
@@ -269,6 +271,68 @@ public partial class MainWindow : Window
         AddKpi("ТОЧНОСТЬ ТОП-3", r.PredictorCheck.Bets == 0 ? "—" : $"{r.PredictorCheck.HitRate * 100:0.0}%",
             $"наугад {r.PredictorCheck.ExpectedRate * 100:0.0}%");
 
+        DrawTable(top);
+    }
+
+    /// <summary>Прокруты, которые учитывает стол при выбранном периоде.</summary>
+    private List<Spin> TableSpins()
+    {
+        var all = _tracker.Spins.Where(x => Wheel.IsValid(x.Number, _settings.Wheel)).ToList();
+        return _settings.TableScope switch
+        {
+            TableScope.Session when all.Count > 0 => all.Where(x => x.Session == all[^1].Session).ToList(),
+            TableScope.SinceMark when _settings.TableMark is { } mark => all.Where(x => x.Time > mark).ToList(),
+            _ => all,
+        };
+    }
+
+    /// <summary>Числа, которые ещё не выпадали за выбранный период (для окошка).</summary>
+    private List<int> MissingNumbers()
+    {
+        if (_settings.TableScope == TableScope.All) return [];
+        var spins = TableSpins();
+        if (spins.Count == 0) return [];
+        var seen = spins.Select(x => x.Number).ToHashSet();
+        return Wheel.Pockets(_settings.Wheel).Where(n => !seen.Contains(n)).ToList();
+    }
+
+    private void DrawTable(IReadOnlyList<Prediction> top)
+    {
+        var spins = TableSpins();
+        int pockets = Wheel.PocketCount(_settings.Wheel);
+        var counts = new int[pockets];
+        foreach (var x in spins) counts[x.Number]++;
+        bool period = _settings.TableScope != TableScope.All;
+        var missing = Enumerable.Range(0, pockets).Where(n => counts[n] == 0).ToList();
+
+        string scope = _settings.TableScope switch
+        {
+            TableScope.Session => "за эту сессию",
+            TableScope.SinceMark => _settings.TableMark is { } m ? $"с обнуления ({m:dd.MM HH:mm})" : "с обнуления (ещё не обнулялся — всё время)",
+            _ => "за всё время",
+        };
+        if (spins.Count == 0)
+        {
+            MissingText.Text = $"Прокрутов {scope} пока нет.";
+            MissingText.Foreground = Visuals.Muted;
+        }
+        else if (period)
+        {
+            MissingText.Text = missing.Count == 0
+                ? $"Прокрутов {scope}: {spins.Count}. Выпали все числа."
+                : $"Прокрутов {scope}: {spins.Count}. Ещё не выпали ({missing.Count}): " +
+                  string.Join(", ", missing.Select(Wheel.Label));
+            MissingText.Foreground = missing.Count is > 0 and <= 8 ? Visuals.Gold : Visuals.Text;
+        }
+        else
+        {
+            MissingText.Text = $"Прокрутов {scope}: {spins.Count}.";
+            MissingText.Foreground = Visuals.Text;
+        }
+        TableHint.Text = period
+            ? "Яркие числа с золотой рамкой — ещё не выпадали; бледные — уже были (под числом — сколько раз). Свечение — числа прогноза. Общая статистика при обнулении не меняется."
+            : "Под числом — сколько раз выпало. Золотая рамка — выпадает чаще среднего; свечение — числа прогноза.";
+
         // Стол: 0 (и 00) слева, дальше 12 колонок по 3 числа, как на настоящем столе.
         TableGrid.Children.Clear();
         TableGrid.ColumnDefinitions.Clear();
@@ -278,30 +342,50 @@ public partial class MainWindow : Window
         for (int row = 0; row < 3; row++) TableGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(52) });
 
         var predicted = top.Select(p => p.Number).ToHashSet();
-        double expected = r.TotalSpins / (double)r.Pockets;
+        double expected = spins.Count / (double)pockets;
+        Border Make(int n) => Cell(n, counts[n], spins.Count, pockets, expected, predicted, period);
 
-        if (r.Wheel == WheelType.American)
+        if (_settings.Wheel == WheelType.American)
         {
             var zeros = new UniformGrid { Rows = 2 };
-            zeros.Children.Add(Cell(0, r, expected, predicted));
-            zeros.Children.Add(Cell(Wheel.DoubleZero, r, expected, predicted));
+            zeros.Children.Add(Make(0));
+            zeros.Children.Add(Make(Wheel.DoubleZero));
             Grid.SetRowSpan(zeros, 3);
             TableGrid.Children.Add(zeros);
         }
         else
         {
-            var zero = Cell(0, r, expected, predicted);
+            var zero = Make(0);
             Grid.SetRowSpan(zero, 3);
             TableGrid.Children.Add(zero);
         }
         for (int c = 1; c <= 12; c++)
         for (int row = 0; row < 3; row++)
         {
-            var cell = Cell(3 * c - row, r, expected, predicted);
+            var cell = Make(3 * c - row);
             Grid.SetColumn(cell, c);
             Grid.SetRow(cell, row);
             TableGrid.Children.Add(cell);
         }
+    }
+
+    private void Scope_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        _settings.TableScope = (TableScope)Math.Max(0, ScopeBox.SelectedIndex);
+        _settings.Save();
+        Recompute();
+    }
+
+    private void ResetTable_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.TableMark = DateTimeOffset.Now;
+        _settings.TableScope = TableScope.SinceMark;
+        _settings.Save();
+        _loading = true;
+        ScopeBox.SelectedIndex = (int)TableScope.SinceMark;
+        _loading = false;
+        Recompute();
     }
 
     private void AddKpi(string title, string value, string? sub = null)
@@ -313,31 +397,33 @@ public partial class MainWindow : Window
         KpiGrid.Children.Add(p);
     }
 
-    private static Border Cell(int n, AnalysisReport r, double expected, HashSet<int> predicted)
+    private static Border Cell(int n, int count, int total, int pockets, double expected, HashSet<int> predicted, bool period)
     {
-        int count = r.Counts[n];
         double ratio = expected > 0 ? count / expected : 0;
-        bool hot = r.TotalSpins >= r.Pockets && ratio >= 1.3;
         bool isPred = predicted.Contains(n);
+        bool missing = period && total > 0 && count == 0;   // за период ещё не выпадало
+        bool hot = !period && total >= pockets && ratio >= 1.3;
 
         var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var num = Visuals.Label(Wheel.Label(n), 15, Brushes.White, FontWeights.Bold);
         num.HorizontalAlignment = HorizontalAlignment.Center;
         num.TextWrapping = TextWrapping.NoWrap;
-        var cnt = Visuals.Label(count.ToString(), 10.5, new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)));
+        var cnt = Visuals.Label(missing ? "—" : count.ToString(), 10.5, new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)));
         cnt.HorizontalAlignment = HorizontalAlignment.Center;
         stack.Children.Add(num);
         stack.Children.Add(cnt);
 
+        bool gold = isPred || hot || missing;
         var border = new Border
         {
             Margin = new Thickness(2),
             CornerRadius = new CornerRadius(6),
             Background = Visuals.ChipFill(n),
-            BorderBrush = isPred || hot ? Visuals.Gold : new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
-            BorderThickness = new Thickness(isPred ? 2.5 : hot ? 1.5 : 1),
+            BorderBrush = gold ? Visuals.Gold : new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
+            BorderThickness = new Thickness(isPred || missing ? 2.5 : hot ? 1.5 : 1),
+            Opacity = period && total > 0 && !missing && !isPred ? 0.35 : 1,
             Child = stack,
-            ToolTip = $"{Wheel.Label(n)}: выпало {count} раз (в среднем {expected:0.0})",
+            ToolTip = missing ? $"{Wheel.Label(n)}: за этот период ещё не выпадало" : $"{Wheel.Label(n)}: выпало {count} раз",
         };
         if (isPred)
             border.Effect = new System.Windows.Media.Effects.DropShadowEffect

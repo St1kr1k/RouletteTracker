@@ -19,6 +19,7 @@ public sealed class OverlayWindow : Window
     private readonly StackPanel _bets = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly StackPanel _reasons = new() { Margin = new Thickness(0, 8, 0, 0) };
     private readonly TextBlock _footer = Visuals.Label("", 10.5, Visuals.Dim);
+    private readonly StackPanel _missing = new() { Margin = new Thickness(0, 10, 0, 0) };
     private bool _movable;
 
     public OverlayWindow()
@@ -61,6 +62,7 @@ public sealed class OverlayWindow : Window
         stack.Children.Add(betHeader);
         stack.Children.Add(_bets);
         stack.Children.Add(_reasons);
+        stack.Children.Add(_missing);
         _footer.Margin = new Thickness(0, 8, 0, 0);
         stack.Children.Add(_footer);
 
@@ -79,7 +81,7 @@ public sealed class OverlayWindow : Window
 
         SourceInitialized += (_, _) => Native.SetOverlayStyle(this, clickThrough: true);
         MouseLeftButtonDown += (_, e) => { if (_movable && e.ButtonState == MouseButtonState.Pressed) DragMove(); };
-        Update(null, [], false, []);
+        Update(null, [], false, [], [], "");
     }
 
     public void SetMovable(bool movable)
@@ -90,8 +92,25 @@ public sealed class OverlayWindow : Window
     }
 
     /// <param name="session">Прокруты текущей сессии (пусто, если сессия ещё не началась).</param>
-    public void Update(AnalysisReport? report, IReadOnlyList<Spin> session, bool tracking, IReadOnlyList<Prediction> top)
+    /// <param name="missing">Числа, которые ещё не выпадали за выбранный период стола.</param>
+    public void Update(AnalysisReport? report, IReadOnlyList<Spin> session, bool tracking, IReadOnlyList<Prediction> top,
+        IReadOnlyList<int> missing, string missingScope)
     {
+        // Ещё не выпали (показываем, когда осталось немного — иначе это просто полстола)
+        _missing.Children.Clear();
+        if (missing.Count is > 0 and <= 12)
+        {
+            _missing.Children.Add(Visuals.Label($"ЕЩЁ НЕ ВЫПАЛИ {missingScope.ToUpperInvariant()} ({missing.Count})", 11, Visuals.Gold, FontWeights.Bold));
+            var wrap = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            foreach (var n in missing)
+            {
+                var chip = Visuals.Chip(n, 26);
+                chip.Margin = new Thickness(0, 0, 4, 4);
+                wrap.Children.Add(chip);
+            }
+            _missing.Children.Add(wrap);
+        }
+
         int pockets = report?.Pockets ?? 37;
         _dot.Background = tracking ? Visuals.Live : Visuals.Dim;
         _counter.Text = $"сессия {session.Count} · всего {report?.TotalSpins ?? 0}";

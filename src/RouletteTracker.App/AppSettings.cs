@@ -5,6 +5,9 @@ namespace RouletteTracker.App;
 
 public enum DetectMode { Result, History }
 
+/// <summary>За какой период показывать стол.</summary>
+public enum TableScope { Session, SinceMark, All }
+
 /// <summary>Как подготовить картинку перед OCR.</summary>
 public enum Preprocess { None, Gray, BrightText }
 
@@ -36,6 +39,11 @@ public sealed class AppSettings
     /// <summary>Полоска истории: самое новое число слева (или сверху).</summary>
     public bool HistoryNewestFirst { get; set; } = true;
 
+    public TableScope TableScope { get; set; } = TableScope.Session;
+
+    /// <summary>Момент «Обнулить стол»: в режиме «С обнуления» считаются только числа после него.</summary>
+    public DateTimeOffset? TableMark { get; set; }
+
     public bool OverlayEnabled { get; set; } = true;
     public double OverlayLeft { get; set; } = double.NaN;
     public double OverlayTop { get; set; } = double.NaN;
@@ -57,6 +65,8 @@ public sealed class AppSettings
         HistoryVertical = true;
         HistoryNewestFirst = true;
         IntervalMs = 400;
+        TableScope = TableScope.Session;
+        TableMark = null;
         MaxGapMinutes = 3;
         OverlayEnabled = true;
         OverlayLeft = double.NaN;

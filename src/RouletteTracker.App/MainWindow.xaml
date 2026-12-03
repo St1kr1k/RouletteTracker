@@ -282,10 +282,19 @@
                         </Border>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="СТОЛ: КАК ЧАСТО ВЫПАДАЛО КАЖДОЕ ЧИСЛО" Style="{StaticResource H}" />
+                                <DockPanel Margin="0,0,0,10">
+                                    <Button DockPanel.Dock="Right" Content="Обнулить стол" Click="ResetTable_Click" Margin="0"
+                                            ToolTip="Счётчики стола начнутся с нуля. Записанные прокруты и общая статистика не удаляются." />
+                                    <TextBlock Text="СТОЛ" Style="{StaticResource H}" VerticalAlignment="Center" Margin="0,0,12,0" DockPanel.Dock="Left" />
+                                    <ComboBox x:Name="ScopeBox" Width="170" Margin="0,0,10,0" HorizontalAlignment="Left" SelectionChanged="Scope_Changed">
+                                        <ComboBoxItem Content="Эта сессия" />
+                                        <ComboBoxItem Content="С обнуления" />
+                                        <ComboBoxItem Content="Всё время" />
+                                    </ComboBox>
+                                </DockPanel>
+                                <TextBlock x:Name="MissingText" FontSize="14" TextWrapping="Wrap" Margin="0,0,0,10" />
                                 <Grid x:Name="TableGrid" />
-                                <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0"
-                                           Text="Под числом — сколько раз выпало. Золотая рамка — выпадает чаще среднего; свечение — числа текущего прогноза." />
+                                <TextBlock x:Name="TableHint" Style="{StaticResource Hint}" Margin="0,10,0,0" />
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Card}">
