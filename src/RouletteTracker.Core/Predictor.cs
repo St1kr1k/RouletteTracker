@@ -54,17 +54,14 @@ public sealed class Predictor
     /// <summary>Каждый прокрут с одним-двумя предыдущими из той же непрерывной цепочки.</summary>
     public static IEnumerable<(int? Prev2, int? Prev, int Cur)> Chain(IReadOnlyList<Spin> spins, WheelType wheel)
     {
-        int? a = null, b = null;
-        Spin? last = null;
+        // Своё состояние у каждой сессии: сессии могут идти вперемешку по времени (импорт).
+        var state = new Dictionary<long, (int? A, int? B)>();
         foreach (var s in spins)
         {
-            if (!Wheel.IsValid(s.Number, wheel)) { a = b = null; last = null; continue; }
-            bool linked = last is not null && s.Linked && s.Session == last.Session;
-            if (!linked) a = b = null;
+            if (!Wheel.IsValid(s.Number, wheel)) { state.Remove(s.Session); continue; }
+            var (a, b) = s.Linked && state.TryGetValue(s.Session, out var st) ? st : (null, null);
             yield return (a, b, s.Number);
-            a = b;
-            b = s.Number;
-            last = s;
+            state[s.Session] = (b, s.Number);
         }
     }
 

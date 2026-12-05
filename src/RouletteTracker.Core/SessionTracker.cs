@@ -24,6 +24,7 @@ public sealed class SessionTracker(SessionOptions options, long lastSessionId)
 {
     private readonly List<double> _intervals = [];
     private long _session = lastSessionId;
+    private long _floor = lastSessionId;
     private DateTimeOffset? _last;
     private bool _forceBreak = true; // первый прокрут после запуска — всегда новая сессия
     private bool _uncertain;
@@ -46,6 +47,9 @@ public sealed class SessionTracker(SessionOptions options, long lastSessionId)
         _uncertain = false;
     }
 
+    /// <summary>Номера до этого заняты (например, импортированными сессиями) — новые сессии будут больше.</summary>
+    public void ReserveUpTo(long sessionId) => _floor = Math.Max(_floor, sessionId);
+
     /// <summary>Снять пометку «могли пропустить» (список на экране подтвердил, что пропусков нет).</summary>
     public void ClearUncertain() => _uncertain = false;
 
@@ -65,7 +69,7 @@ public sealed class SessionTracker(SessionOptions options, long lastSessionId)
         bool linked;
         if (newSession)
         {
-            _session++;
+            _session = Math.Max(_session, _floor) + 1;
             _intervals.Clear();
             linked = false;
         }

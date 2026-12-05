@@ -52,8 +52,7 @@ public sealed class Tracker
     /// <summary>Перезапуск программы за тем же столом: если прошлое число было недавно — сессия продолжается.</summary>
     private void ResumeIfRecent()
     {
-        if (Spins.Count == 0) return;
-        var last = Spins[^1];
+        if (LastOwn is not { } last) return;
         if (DateTimeOffset.Now - last.Time > TimeSpan.FromMinutes(_settings.MaxGapMinutes)) return;
         _sessions.Continue(last.Session, last.Time, SessionIntervals(last.Session));
     }
@@ -72,19 +71,26 @@ public sealed class Tracker
     /// </summary>
     public bool MergeWithPrevious()
     {
-        if (Spins.Count == 0) return false;
-        long cur = Spins[^1].Session;
+        if (LastOwn is not { } last) return false;
+        long cur = last.Session;
         int first = Spins.FindIndex(s => s.Session == cur);
-        if (first <= 0) return false;
-        long prev = Spins[first - 1].Session;
-        for (int i = first; i < Spins.Count; i++) Spins[i] = Spins[i] with { Session = prev };
+        int before = Spins.FindLastIndex(first < 0 ? 0 : first, s => s.Source != SpinSource.Import && s.Session != cur);
+        if (first <= 0 || before < 0) return false;
+        long prev = Spins[before].Session;
+        for (int i = first; i < Spins.Count; i++)
+            if (Spins[i].Session == cur) Spins[i] = Spins[i] with { Session = prev };
         Spins[first] = Spins[first] with { Linked = true };
         _store.Rewrite(Spins);
-        _sessions.Continue(prev, Spins[^1].Time, SessionIntervals(prev));
+        _sessions.Continue(prev, last.Time, SessionIntervals(prev));
         Status?.Invoke($"Сессии склеены: теперь это одна сессия №{prev}.");
         SpinsChanged?.Invoke();
         return true;
     }
+
+    /// <summary>Последний свой прокрут (импортированные записи друга сюда не попадают).</summary>
+    public Spin? LastOwn => Spins.LastOrDefault(s => s.Source != SpinSource.Import);
+
+    private int LastOwnIndex => Spins.FindLastIndex(s => s.Source != SpinSource.Import);
 
     public long CurrentSession => _sessions.CurrentSession;
     public bool SessionOpen => _sessions.IsSessionOpen;
@@ -156,21 +162,52 @@ public sealed class Tracker
         SpinsChanged?.Invoke();
     }
 
+    /// <summary>
+    /// Импорт записей друга (CSV): общие с нашими отрезки выкидываются, добавляется только то, чего у нас нет.
+    /// Возвращает подсчёт; <paramref name="apply"/> = false — только посмотреть, что будет.
+    /// </summary>
+    public ImportResult ImportFriend(string path, bool apply)
+    {
+        var incoming = FriendImport.ParseCsv(File.ReadAllText(path), _settings.Wheel, out int bad);
+        long maxSession = Spins.Count == 0 ? 0 : Spins.Max(s => s.Session);
+        var result = FriendImport.Merge(Spins, incoming, maxSession) with { BadRows = bad };
+        if (!apply || result.ToAdd.Count == 0) return result;
+
+        try
+        {
+            var dir = Path.Combine(AppSettings.DataDir, "backups");
+            Directory.CreateDirectory(dir);
+            if (File.Exists(AppSettings.SpinsPath))
+                File.Copy(AppSettings.SpinsPath, Path.Combine(dir, $"before-import-{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.jsonl"), overwrite: true);
+        }
+        catch (IOException) { }
+
+        var merged = Spins.Concat(result.ToAdd).OrderBy(s => s.Time).ToList(); // OrderBy устойчивый
+        Spins.Clear();
+        Spins.AddRange(merged);
+        _store.Rewrite(Spins);
+        _sessions.ReserveUpTo(Spins.Max(s => s.Session)); // новые свои сессии — с номером после импортированных
+        Status?.Invoke($"Импортировано чисел друга: {result.ToAdd.Count}.");
+        SpinsChanged?.Invoke();
+        return result;
+    }
+
     public void AddManual(int number) => Add(number, SpinSource.Manual, knownConsecutive: true);
 
     public void FixLast(int number)
     {
-        if (Spins.Count == 0) return;
-        Spins[^1] = Spins[^1] with { Number = number, Source = SpinSource.Manual };
+        int i = LastOwnIndex;
+        if (i < 0) return;
+        Spins[i] = Spins[i] with { Number = number, Source = SpinSource.Manual };
         _store.Rewrite(Spins);
         SpinsChanged?.Invoke();
     }
 
     public void RemoveLast()
     {
-        if (Spins.Count == 0) return;
-        var removed = Spins[^1];
-        Spins.RemoveAt(Spins.Count - 1);
+        int i = LastOwnIndex;
+        if (i < 0) return;
+        Spins.RemoveAt(i);
         _store.Rewrite(Spins);
         _sessions.MarkUncertain(); // неизвестно, что было между оставшимся и следующим
         SpinsChanged?.Invoke();

@@ -173,6 +173,78 @@ public class StorageTests
     }
 }
 
+public class FriendImportTests
+{
+    private static readonly DateTimeOffset T0 = new(2026, 12, 3, 20, 0, 0, TimeSpan.Zero);
+
+    private static List<ImportedSpin> Friend(int count, int seed)
+    {
+        var rnd = new Random(seed);
+        return Enumerable.Range(0, count)
+            .Select(i => new ImportedSpin(T0.AddSeconds(40 * i), rnd.Next(38), "R5/1", false)).ToList();
+    }
+
+    [Fact]
+    public void ParsesFriendCsv()
+    {
+        string csv = "\uFEFFserver,table,seq,session_id,user_id,number,ts_utc,epoch,gap_before\n" +
+                     "mirror,R5,1,1,1,8,2026-12-02T23:51:36+00:00,2026-12-02,0\n" +
+                     "mirror,R5,2,1,1,00,2026-12-02T23:52:01+00:00,2026-12-02,0\n" +
+                     "mirror,R5,3,4,1,29,2026-12-03T02:48:30+00:00,2026-12-02,1\n" +
+                     "mirror,R5,4,4,1,abc,2026-12-03T02:49:30+00:00,2026-12-02,0\n";
+        var list = FriendImport.ParseCsv(csv, WheelType.American, out int bad);
+        Assert.Equal(1, bad);
+        Assert.Equal([8, Wheel.DoubleZero, 29], list.Select(x => x.Number));
+        Assert.True(list[2].GapBefore);
+        Assert.Equal(TimeSpan.Zero, list[0].Time.Offset);
+    }
+
+    [Fact]
+    public void OverlapIsRemovedOnlyNewAdded()
+    {
+        var friend = Friend(100, 1);
+        // Я сидел за тем же столом с 30-го по 69-й прокрут; мои отметки на 8 секунд позже, 50-й прочитан иначе.
+        var mine = friend.Skip(30).Take(40).Select((f, k) => new Spin(
+            f.Time.AddSeconds(8), k == 20 ? (f.Number + 1) % 38 : f.Number, 1, k > 0, SpinSource.History)).ToList();
+
+        var r = FriendImport.Merge(mine, friend, maxSessionId: 1);
+        Assert.Equal(39, r.Duplicates);
+        Assert.Equal(1, r.Conflicts);
+        Assert.Equal(60, r.ToAdd.Count);
+        Assert.Equal(2, r.Sessions);
+        Assert.All(r.ToAdd, s => Assert.True(s.Session > 1));
+        Assert.Equal(friend.Take(30).Select(f => f.Number).Concat(friend.Skip(70).Select(f => f.Number)),
+            r.ToAdd.Select(s => s.Number));
+
+        // Повторный импорт того же файла ничего не добавляет.
+        var all = mine.Concat(r.ToAdd).OrderBy(s => s.Time).ToList();
+        Assert.Empty(FriendImport.Merge(all, friend, 3).ToAdd);
+    }
+
+    [Fact]
+    public void OtherTableAtSameTimeIsNotRemoved()
+    {
+        var friend = Friend(200, 2);
+        var other = Friend(200, 99).Select(f => new Spin(f.Time.AddSeconds(5), f.Number, 1, true, SpinSource.History)).ToList();
+        var r = FriendImport.Merge(other, friend, 1);
+        Assert.True(r.ToAdd.Count >= 195, $"добавлено {r.ToAdd.Count}");
+    }
+
+    [Fact]
+    public void InterleavedSessionsKeepTheirPairs()
+    {
+        // Две сессии вперемешку по времени: пары считаются внутри каждой.
+        var spins = new List<Spin>
+        {
+            new(T0, 1, 1, false, SpinSource.History),
+            new(T0.AddSeconds(5), 7, 2, false, SpinSource.Import),
+            new(T0.AddSeconds(40), 2, 1, true, SpinSource.History),
+            new(T0.AddSeconds(45), 8, 2, true, SpinSource.Import),
+        };
+        Assert.Equal([(1, 2), (7, 8)], Transitions.From(spins).Select(t => (t.From, t.To)).OrderBy(x => x));
+    }
+}
+
 public class PlateReaderTests
 {
     [Fact]

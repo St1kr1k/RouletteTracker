@@ -1,6 +1,6 @@
 namespace RouletteTracker.Core;
 
-public enum SpinSource { Auto, Manual, History }
+public enum SpinSource { Auto, Manual, History, Import }
 
 /// <summary>
 /// Один прокрут.
@@ -15,16 +15,17 @@ public readonly record struct Transition(int From, int To, DateTimeOffset Time);
 
 public static class Transitions
 {
-    /// <summary>Пары «предыдущий → следующий» только внутри сессии и без пропусков.</summary>
+    /// <summary>Пары «предыдущий → следующий» только внутри сессии и без пропусков (список — по порядку записи).</summary>
     public static List<Transition> From(IReadOnlyList<Spin> spins)
     {
+        // Сессии могут идти вперемешку по времени (импорт записей друга) — предыдущее число берём из той же сессии.
         var list = new List<Transition>();
-        for (int i = 1; i < spins.Count; i++)
+        var last = new Dictionary<long, Spin>();
+        foreach (var cur in spins)
         {
-            var cur = spins[i];
-            var prev = spins[i - 1];
-            if (cur.Linked && cur.Session == prev.Session)
+            if (cur.Linked && last.TryGetValue(cur.Session, out var prev))
                 list.Add(new Transition(prev.Number, cur.Number, cur.Time));
+            last[cur.Session] = cur;
         }
         return list;
     }

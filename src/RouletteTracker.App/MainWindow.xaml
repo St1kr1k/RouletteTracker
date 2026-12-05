@@ -369,9 +369,12 @@
                                 <TextBlock Text="ДАННЫЕ" Style="{StaticResource H}" />
                                 <WrapPanel>
                                     <Button Content="Открыть папку с данными" Click="OpenData_Click" />
+                                    <Button Content="Импорт записей друга (CSV)…" Click="ImportFriend_Click" />
                                     <Button Content="Стереть все записи…" Click="ResetData_Click" />
                                     <Button Content="Сбросить настройки…" Click="ResetSettings_Click" />
                                 </WrapPanel>
+                                <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0"
+                                           Text="Импорт: числа друга, которые совпадают с вашими (тот же стол, то же время, 3+ подряд), пропускаются — добавляется только то, что записал только он. Повторный импорт того же файла ничего не задвоит." />
                                 <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0"
                                            Text="Программа только делает снимки выбранной области экрана и распознаёт цифры встроенным OCR Windows. Она не читает память игры, не меняет её файлы и ничего не нажимает за вас. Окошко видно поверх игры в режиме «Оконный без рамки» или «В окне»." />
                             </StackPanel>

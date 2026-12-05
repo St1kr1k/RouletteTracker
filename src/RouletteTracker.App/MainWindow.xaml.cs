@@ -186,7 +186,7 @@ public partial class MainWindow : Window
         ReportBox.Text = ReportText.Full(_report);
         HypList.ItemsSource = _report.Hypotheses.Select(ReportText.Hypothesis).ToList();
 
-        var last = _tracker.Spins.LastOrDefault();
+        var last = _tracker.LastOwn;
         var session = last is null ? [] : _tracker.Spins.Where(s => s.Session == last.Session).ToList();
         bool sessionOpen = _tracker.SessionOpen && last is not null;
 
@@ -224,7 +224,7 @@ public partial class MainWindow : Window
         {
             MeterHost.Content = Visuals.Meter(0, 72);
             StrengthText.Text = "";
-            var last = _tracker.SessionOpen ? _tracker.Spins.LastOrDefault() : null;
+            var last = _tracker.SessionOpen ? _tracker.LastOwn : null;
             ReasonPanel.Children.Add(Visuals.Label(last is null
                 ? "Прогноз появится после первого числа сессии: показываются только пары «после X → Y»."
                 : $"После {Wheel.Label(last.Number)} пар ещё не было — прогноз появится, когда наберутся данные.",
@@ -280,8 +280,10 @@ public partial class MainWindow : Window
         var all = _tracker.Spins.Where(x => Wheel.IsValid(x.Number, _settings.Wheel)).ToList();
         return _settings.TableScope switch
         {
-            TableScope.Session when all.Count > 0 => all.Where(x => x.Session == all[^1].Session).ToList(),
-            TableScope.SinceMark when _settings.TableMark is { } mark => all.Where(x => x.Time > mark).ToList(),
+            TableScope.Session when _tracker.LastOwn is { } last => all.Where(x => x.Session == last.Session).ToList(),
+            TableScope.Session => [],
+            TableScope.SinceMark when _settings.TableMark is { } mark =>
+                all.Where(x => x.Time > mark && x.Source != SpinSource.Import).ToList(),
             _ => all,
         };
     }
@@ -556,6 +558,36 @@ public partial class MainWindow : Window
         _hypotheses.Clear();
         JsonFile.Save(AppSettings.HypothesesPath, _hypotheses);
         _tracker.ResetAll();
+    }
+
+    private void ImportFriend_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Файл с записями друга",
+            Filter = "CSV (*.csv)|*.csv|Все файлы (*.*)|*.*",
+        };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            var r = _tracker.ImportFriend(dlg.FileName, apply: false);
+            string text = $"В файле чисел: {r.Total}" + (r.BadRows > 0 ? $" (не прочитано строк: {r.BadRows})" : "") +
+                          $"\nУже есть у вас (совпали): {r.Duplicates}" +
+                          (r.Conflicts > 0 ? $"\nТот же прокрут, но число другое (пропускаем): {r.Conflicts}" : "") +
+                          $"\n\nБудет добавлено: {r.ToAdd.Count} в {r.Sessions} отдельных сессиях.";
+            if (r.ToAdd.Count == 0)
+            {
+                MessageBox.Show(this, text + "\n\nНовых чисел нет — всё уже записано.", "Импорт", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            if (MessageBox.Show(this, text + "\n\nДобавить? Копия текущих записей сохранится в backups.", "Импорт записей друга",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            _tracker.ImportFriend(dlg.FileName, apply: true);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Не удалось прочитать файл: " + ex.Message, "Импорт", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void ResetSettings_Click(object sender, RoutedEventArgs e)
